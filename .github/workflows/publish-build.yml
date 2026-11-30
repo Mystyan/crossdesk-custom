@@ -51,7 +51,7 @@ jobs:
               --title "${TITLE:-${TAG}}" \
               --notes "CrossDesk custom builds (self-hosted server, sponsor content removed)."
           fi
-          RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq .id)"
+          RELEASE_ID="$(gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" --json databaseId --jq .databaseId)"
           EXISTING="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" --paginate --jq '.[].name')"
           # Upload one asset at a time through the REST endpoint. The gh
           # --clobber flow races with asset deletion and returns HTTP 404.
