@@ -59,6 +59,9 @@ jobs:
           # Platform artifacts share file basenames, so dedupe by name.
           while IFS= read -r -d '' FILE; do
             NAME="$(basename "${FILE}")"
+            case "${NAME}" in
+              *-debug-*) echo "skip debug build ${NAME}"; continue ;;
+            esac
             if grep -qxF "${NAME}" <<<"${SEEN}"; then
               echo "skip existing ${NAME}"
               continue
