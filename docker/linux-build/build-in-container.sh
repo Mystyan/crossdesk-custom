@@ -11,11 +11,28 @@ XMAKE_MIN_VERSION="${XMAKE_MIN_VERSION:-3.1.1}"
 
 git config --global --add safe.directory "$PWD" >/dev/null 2>&1 || true
 
-# The image's Ubuntu 20.04 sources use plain HTTP, which GitHub-hosted
-# containers cannot reach; switch them to HTTPS before installing packages.
+# The image's Ubuntu 20.04 archives (archive/security.ubuntu.com) are not
+# reachable from GitHub-hosted Docker networks, so switch to a reachable mirror.
+UBUNTU_MIRRORS=(
+  "https://azure.archive.ubuntu.com/ubuntu"
+  "https://mirrors.edge.kernel.org/ubuntu"
+  "https://mirror.math.princeton.edu/pub/ubuntu"
+)
+UBUNTU_BASE=""
+for mirror in "${UBUNTU_MIRRORS[@]}"; do
+  if curl -fs --max-time 10 -o /dev/null -r 0-0 "${mirror}/dists/focal/Release"; then
+    UBUNTU_BASE="${mirror}"
+    break
+  fi
+done
+if [[ -z "${UBUNTU_BASE}" ]]; then
+  echo "No reachable Ubuntu mirror found" >&2
+  exit 1
+fi
+echo "Using Ubuntu mirror: ${UBUNTU_BASE}"
 for list in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
   [[ -f "${list}" ]] || continue
-  sed -i -E 's#http://(archive|security|ports)\.ubuntu\.com#https://\1.ubuntu.com#g' "${list}"
+  sed -i -E "s#https?://(archive|security|ports)\.ubuntu\.com/ubuntu#${UBUNTU_BASE}#g" "${list}"
 done
 
 # --- Ensure minimum Xmake version ----------------------------------------
