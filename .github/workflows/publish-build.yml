@@ -1,0 +1,58 @@
+name: Publish build artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_ids:
+        description: "Space-separated Actions run IDs whose artifacts should be published."
+        required: true
+        type: string
+      tag:
+        description: "Draft release tag, e.g. build-20261130."
+        required: true
+        type: string
+      title:
+        description: "Draft release title."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Publish artifacts to draft release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download artifacts from runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_IDS: ${{ inputs.run_ids }}
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          for id in ${RUN_IDS}; do
+            echo "Downloading artifacts from run ${id}"
+            gh run download "${id}" -R "${GITHUB_REPOSITORY}" -D "staging/run-${id}"
+          done
+          find staging -type f -printf '%P  %s bytes\n' | sort
+
+      - name: Create or update draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${TAG} exists; uploading assets with --clobber"
+            gh release upload "${TAG}" $(find staging -type f) -R "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${TAG}" $(find staging -type f) \
+              -R "${GITHUB_REPOSITORY}" \
+              --draft \
+              --title "${TITLE:-${TAG}}" \
+              --notes "CrossDesk custom builds (self-hosted server, sponsor content removed). Artifacts produced by GitHub Actions runs: ${TAG}."
+          fi
