@@ -1,0 +1,11 @@
+name: Build iOS standalone
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    uses: ./.github/workflows/build-ios.yml
