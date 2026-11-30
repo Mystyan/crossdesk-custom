@@ -11,6 +11,13 @@ XMAKE_MIN_VERSION="${XMAKE_MIN_VERSION:-3.1.1}"
 
 git config --global --add safe.directory "$PWD" >/dev/null 2>&1 || true
 
+# The image's Ubuntu 20.04 sources use plain HTTP, which GitHub-hosted
+# containers cannot reach; switch them to HTTPS before installing packages.
+for list in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+  [[ -f "${list}" ]] || continue
+  sed -i -E 's|http://(archive|security|ports)\.ubuntu\.com|https://\1.ubuntu.com|g' "${list}"
+done
+
 # --- Ensure minimum Xmake version ----------------------------------------
 current="$(xmake --version 2>&1 | sed -nE 's/.*xmake v([0-9]+\.[0-9]+\.[0-9]+)(\+.*|,.*|[[:space:]].*|$)/\1/p' | head -n 1)"
 if [[ -z "${current}" ]] || ! dpkg --compare-versions "${current}" ge "${XMAKE_MIN_VERSION}"; then
