@@ -103,123 +103,13 @@ jobs:
           echo "Desktop version: ${VERSION_NUM}"
 
   build-linux:
-    name: Build Linux (${{ matrix.arch }})
+    name: Build Linux desktop
     needs: prepare-version
-    runs-on: ${{ matrix.runner }}
-    env:
-      LEGAL_VERSION: ${{ needs.prepare-version.outputs.version }}
-    strategy:
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-            # Keep using the published dependency image; upgrade Xmake if needed.
-            image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
-            package_script: ./apps/desktop/scripts/linux/pkg_amd64.sh
-
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
-            package_script: ./apps/desktop/scripts/linux/pkg_arm64.sh
-
-    container:
-      image: ${{ matrix.image }}
-      options: --user root
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-
-      - name: Ensure minimum Xmake version
-        uses: ./.github/actions/ensure-xmake
-        with:
-          minimum-version: ${{ env.XMAKE_MIN_VERSION }}
-          cache-key: ${{ matrix.image }}
-
-      - name: Verify Linux build image
-        shell: bash
-        env:
-          EXPECTED_ARCH: ${{ matrix.arch }}
-        run: bash docker/linux-build/verify-build-image.sh
-
-      - name: Ensure Linux desktop build dependencies
-        shell: bash
-        run: |
-          if ! pkg-config --exists dbus-1 fribidi libdrm fuse fuse3; then
-            apt-get update
-            apt-get install -y --no-install-recommends \
-              libdbus-1-dev libfribidi-dev libdrm-dev libfuse-dev libfuse3-dev
-            rm -rf /var/lib/apt/lists/*
-          fi
-          if [[ ! -f /opt/crossdesk-pipewire-sdk/include/pipewire-0.3/pipewire/pipewire.h ||
-                ! -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils.h ]]; then
-            install-crossdesk-pipewire-sdk
-          fi
-          pkg-config --exists dbus-1 fribidi libdrm fuse fuse3
-          test -f /opt/crossdesk-pipewire-sdk/include/pipewire-0.3/pipewire/pipewire.h
-          test -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils.h
-
-      - name: Build CrossDesk
-        env:
-          CUDA_PATH: /usr/local/cuda
-          XMAKE_GLOBALDIR: /data
-        run: |
-          # Verbose mode serializes dependency installs in Xmake 3.1.1, avoiding
-          # meson/meson~host self-test directory races and preserving full errors.
-          xmake f -v --CROSSDESK_VERSION=${LEGAL_VERSION} --USE_CUDA=true --USE_WAYLAND=true \
-            --cc=gcc-10 --cxx=g++-10 --root -y
-          xmake b -vy --root crossdesk
-
-      - name: Install Linux headless runtime dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends xvfb xfce4 dbus
-
-      - name: Package
-        run: |
-          chmod +x ${{ matrix.package_script }}
-          ${{ matrix.package_script }} ${LEGAL_VERSION}
-
-      - name: Verify Ubuntu 20.04 package dependency resolution
-        run: |
-          apt-get update
-          for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
-            apt-get install --simulate "${GITHUB_WORKSPACE}/${PACKAGE}-linux-${{ matrix.arch }}-${LEGAL_VERSION}.deb"
-          done
-
-      - name: Verify packaged Ubuntu 20.04 glibc baseline
-        run: |
-          for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
-            PACKAGE_FILE="${GITHUB_WORKSPACE}/${PACKAGE}-linux-${{ matrix.arch }}-${LEGAL_VERSION}.deb"
-            VERIFY_DIR="${RUNNER_TEMP}/${PACKAGE}-glibc-${{ matrix.arch }}"
-            install -d "${VERIFY_DIR}"
-            dpkg-deb --extract "${PACKAGE_FILE}" "${VERIFY_DIR}"
-            verify-crossdesk-glibc-baseline "${VERIFY_DIR}" 2.31
-          done
-
-      - name: Stage Linux release artifacts
-        shell: bash
-        run: |
-          mkdir -p linux-artifacts
-          for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
-            FILE="${PACKAGE}-linux-${{ matrix.arch }}-${LEGAL_VERSION}.deb"
-            if [[ ! -s "${FILE}" ]]; then
-              echo "::error::Missing or empty Linux package: ${FILE}"
-              exit 1
-            fi
-            cp "${FILE}" linux-artifacts/
-          done
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: crossdesk-linux-${{ matrix.arch }}-${{ env.LEGAL_VERSION }}
-          # A single relative directory avoids container translation of multiline
-          # absolute paths and keeps both package filenames at the artifact root.
-          path: linux-artifacts/
-          if-no-files-found: error
+    uses: ./.github/workflows/build-linux-desktop.yml
+    with:
+      version: ${{ needs.prepare-version.outputs.version }}
+    permissions:
+      contents: read
 
   # macOS
   build-macos:

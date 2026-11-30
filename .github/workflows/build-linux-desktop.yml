@@ -1,0 +1,107 @@
+name: Build Linux desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version like v1.7.7-20261130. Leave blank to derive from the source version."
+        required: false
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      version:
+        description: "Resolved desktop version."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  XMAKE_MIN_VERSION: "3.1.1"
+  BUILD_IMAGE: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
+
+jobs:
+  build:
+    name: Build Linux desktop (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      # The published build image is larger than the free disk of a stock
+      # ubuntu-24.04 runner, so free space before pulling it. This is only
+      # possible because the job no longer uses a job-level container.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v2
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            echo "version=${INPUT_VERSION}" >> "$GITHUB_OUTPUT"
+          else
+            BASE="$(python3 scripts/version.py show desktop --field version)"
+            echo "version=v${BASE#v}-$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report disk space before pull
+        run: df -h /
+
+      - name: Pull Linux build image
+        run: docker pull "${BUILD_IMAGE}"
+
+      - name: Report disk space after pull
+        run: df -h /
+
+      - name: Build and package in build image
+        env:
+          LEGAL_VERSION: ${{ steps.version.outputs.version }}
+          EXPECTED_ARCH: amd64
+          PACKAGE_SCRIPT: ./apps/desktop/scripts/linux/pkg_amd64.sh
+        run: |
+          docker run --rm --user root \
+            -v "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" \
+            -w "${GITHUB_WORKSPACE}" \
+            -e LEGAL_VERSION -e EXPECTED_ARCH -e PACKAGE_SCRIPT -e XMAKE_MIN_VERSION \
+            -e CUDA_PATH=/usr/local/cuda -e XMAKE_GLOBALDIR=/data \
+            -e HOME=/root -e RUNNER_TEMP=/tmp \
+            "${BUILD_IMAGE}" \
+            bash docker/linux-build/build-in-container.sh
+
+      - name: Stage Linux release artifacts
+        shell: bash
+        env:
+          LEGAL_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p linux-artifacts
+          for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
+            FILE="${PACKAGE}-linux-amd64-${LEGAL_VERSION}.deb"
+            if [[ ! -s "${FILE}" ]]; then
+              echo "::error::Missing or empty Linux package: ${FILE}"
+              exit 1
+            fi
+            cp "${FILE}" linux-artifacts/
+          done
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: crossdesk-linux-amd64-${{ steps.version.outputs.version }}
+          path: linux-artifacts/
+          if-no-files-found: error
