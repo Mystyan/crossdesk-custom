@@ -76,9 +76,17 @@ test -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils
 # --- Build ----------------------------------------------------------------
 export CUDA_PATH=/usr/local/cuda
 export XMAKE_GLOBALDIR=/data
+echo "=== resources before build ==="
+free -m || true
+df -h / /data || true
 xmake f -v --CROSSDESK_VERSION="${LEGAL_VERSION}" --USE_CUDA=true --USE_WAYLAND=true \
   --cc=gcc-10 --cxx=g++-10 --root -y
-xmake b -vy --root crossdesk
+# Limit parallelism: the Slint UI translation units are memory hungry and
+# oversubscribing the 16 GB runner caused it to be shut down mid-compile.
+xmake b -j2 -vy --root crossdesk
+echo "=== resources after build ==="
+free -m || true
+df -h / /data || true
 
 # --- Package --------------------------------------------------------------
 apt-get update

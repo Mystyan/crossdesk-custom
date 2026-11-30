@@ -26,12 +26,13 @@ env:
 jobs:
   build:
     name: Build Linux desktop (amd64)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 180
     steps:
       # The published build image is larger than the free disk of a stock
-      # ubuntu-24.04 runner, so free space before pulling it. This is only
-      # possible because the job no longer uses a job-level container.
+      # runner, so free space before pulling it. This is only possible because
+      # the job no longer uses a job-level container. Keep swap enabled: the
+      # Slint UI compile is memory-hungry and losing swap has killed runners.
       - name: Free disk space
         uses: jlumbroso/free-disk-space@v2
         with:
@@ -41,7 +42,7 @@ jobs:
           haskell: true
           large-packages: true
           docker-images: true
-          swap-storage: true
+          swap-storage: false
 
       - name: Checkout code
         uses: actions/checkout@v5
