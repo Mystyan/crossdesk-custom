@@ -196,20 +196,35 @@ int ConfigCenter::Load() {
 
   const char* signal_server_host_value =
       ini_->GetValue(section_, "signal_server_host", nullptr);
-  if (signal_server_host_value != nullptr &&
-      strlen(signal_server_host_value) > 0) {
+  const bool has_saved_host =
+      signal_server_host_value != nullptr && strlen(signal_server_host_value) > 0;
+  if (has_saved_host) {
     signal_server_host_ = signal_server_host_value;
   } else {
-    signal_server_host_ = "";
+    signal_server_host_ = signal_server_host_default_;
   }
   const char* signal_server_port_value =
       ini_->GetValue(section_, "signal_server_port", nullptr);
-  if (signal_server_port_value != nullptr &&
-      strlen(signal_server_port_value) > 0) {
+  const bool has_saved_port =
+      signal_server_port_value != nullptr && strlen(signal_server_port_value) > 0;
+  if (has_saved_port) {
     signal_server_port_ =
         static_cast<int>(ini_->GetLongValue(section_, "signal_server_port", 0));
-  } else {
-    signal_server_port_ = 0;
+  }
+  if (!has_saved_port || signal_server_port_ < 1 || signal_server_port_ > 65535) {
+    signal_server_port_ = server_port_default_;
+  }
+  // Public mode relied on the retired official identity service. Move existing
+  // installations to the built-in self-hosted endpoint so the client connects
+  // to the self-hosted server without manual configuration.
+  if (!enable_self_hosted_) {
+    enable_self_hosted_ = true;
+    if (!has_saved_host) signal_server_host_ = signal_server_host_default_;
+    ini_->SetBoolValue(section_, "enable_self_hosted", true);
+    ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
+    ini_->SetLongValue(section_, "signal_server_port",
+                       static_cast<long>(signal_server_port_));
+    persist_config_migration = true;
   }
   enable_autostart_ =
       ini_->GetBoolValue(section_, "enable_autostart", enable_autostart_);
@@ -559,7 +574,10 @@ int ConfigCenter::SetServerPort(int port) {
 }
 
 int ConfigCenter::SetSelfHosted(bool enabled) {
-  if (enabled && (signal_server_host_.empty() || signal_server_port_ < 1 || signal_server_port_ > 65535)) return -1;
+  // This build targets the bundled self-hosted server; the public service it
+  // used to fall back to no longer exists, so keep self-hosting enabled.
+  if (!enabled) return 0;
+  if (signal_server_host_.empty() || signal_server_port_ < 1 || signal_server_port_ > 65535) return -1;
   if (StoreValues({{"enable_self_hosted", enabled ? "true" : "false"}}) != 0) return -1;
   enable_self_hosted_ = enabled;
   return 0;
@@ -858,10 +876,15 @@ bool ConfigCenter::IsForceRelay() const {
 bool ConfigCenter::IsEnableSrtp() const { return true; }
 
 std::string ConfigCenter::GetSignalServerHost() const {
-  return signal_server_host_;
+  return signal_server_host_.empty() ? signal_server_host_default_
+                                     : signal_server_host_;
 }
 
-int ConfigCenter::GetSignalServerPort() const { return signal_server_port_; }
+int ConfigCenter::GetSignalServerPort() const {
+  return (signal_server_port_ < 1 || signal_server_port_ > 65535)
+             ? server_port_default_
+             : signal_server_port_;
+}
 
 std::string ConfigCenter::GetDefaultServerHost() const {
   return signal_server_host_default_;
