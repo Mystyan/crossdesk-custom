@@ -15,26 +15,18 @@ git config --global --add safe.directory "$PWD" >/dev/null 2>&1 || true
 current="$(xmake --version 2>&1 | sed -nE 's/.*xmake v([0-9]+\.[0-9]+\.[0-9]+)(\+.*|,.*|[[:space:]].*|$)/\1/p' | head -n 1)"
 if [[ -z "${current}" ]] || ! dpkg --compare-versions "${current}" ge "${XMAKE_MIN_VERSION}"; then
   echo "Upgrading Xmake: found '${current:-none}', need >= ${XMAKE_MIN_VERSION}"
-  arch="$(uname -m)"
-  case "${arch}" in
-    x86_64) asset="xmake-bundle-v${XMAKE_MIN_VERSION}.linux.x86_64" ;;
-    *) echo "unsupported architecture for Xmake bundle: ${arch}" >&2; exit 1 ;;
-  esac
+  # The prebuilt linux.x86_64 bundle now requires glibc 2.38, but this image is
+  # Ubuntu 20.04 (glibc 2.31). The generic installer builds Xmake from source
+  # with the image's own toolchain, so it stays compatible.
   tmp="$(mktemp -d)"
-  curl -fsSL --retry 3 -o "${tmp}/${asset}" \
-    "https://github.com/xmake-io/xmake/releases/download/v${XMAKE_MIN_VERSION}/${asset}"
-  echo "Downloaded Xmake bundle: $(stat -c%s "${tmp}/${asset}") bytes"
-  chmod +x "${tmp}/${asset}"
-  # Replace the xmake that PATH actually resolves to; the image may install
-  # it outside /usr/local/bin, which is why installing there alone is not enough.
-  existing="$(command -v xmake || true)"
-  if [[ -n "${existing}" ]]; then
-    echo "Replacing ${existing}"
-    install -m 0755 "${tmp}/${asset}" "${existing}"
-  fi
-  install -m 0755 "${tmp}/${asset}" /usr/local/bin/xmake
-  hash -r
+  installer="xmake-v${XMAKE_MIN_VERSION}.gz.run"
+  curl -fsSL --retry 3 -o "${tmp}/${installer}" \
+    "https://github.com/xmake-io/xmake/releases/download/v${XMAKE_MIN_VERSION}/${installer}"
+  echo "Downloaded Xmake generic installer: $(stat -c%s "${tmp}/${installer}") bytes"
+  sh "${tmp}/${installer}" --noexec --target "${tmp}/src" >/dev/null
+  ( cd "${tmp}/src" && bash ./scripts/get.sh __local__ )
   rm -rf "${tmp}"
+  hash -r
 fi
 echo "xmake resolves to: $(command -v xmake)"
 xmake --version
