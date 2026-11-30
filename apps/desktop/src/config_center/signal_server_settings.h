@@ -13,15 +13,11 @@
 
 namespace crossdesk {
 
-// Include the identity namespace as well as the effective endpoint. Editing
-// an inactive self-hosted endpoint must not disconnect the public server.
+// The client always uses the self-hosted identity namespace and endpoint;
+// the official public mode has been removed.
 inline auto GetSignalServerSettings(const ConfigCenter& config) {
-  const bool self_hosted = config.IsSelfHosted();
-  return std::make_tuple(
-      self_hosted,
-      self_hosted ? config.GetSignalServerHost() : config.GetDefaultServerHost(),
-      self_hosted ? config.GetSignalServerPort()
-                  : config.GetDefaultSignalServerPort());
+  return std::make_tuple(true, config.GetSignalServerHost(),
+                         config.GetSignalServerPort());
 }
 
 }  // namespace crossdesk

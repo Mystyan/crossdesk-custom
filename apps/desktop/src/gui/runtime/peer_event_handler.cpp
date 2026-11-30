@@ -567,47 +567,23 @@ void PeerEventHandler::OnNetStatusReport(
     const std::string id(client_id, at_pos - client_id);
     const std::string password(at_pos + 1);
 
-    bool is_self_hosted = runtime->config_center_->IsSelfHosted();
+    memset(&runtime->client_id_, 0, sizeof(runtime->client_id_));
+    strncpy(runtime->client_id_, id.c_str(), sizeof(runtime->client_id_) - 1);
+    runtime->client_id_[sizeof(runtime->client_id_) - 1] = '\0';
 
-    if (is_self_hosted) {
-      memset(&runtime->client_id_, 0, sizeof(runtime->client_id_));
-      strncpy(runtime->client_id_, id.c_str(), sizeof(runtime->client_id_) - 1);
-      runtime->client_id_[sizeof(runtime->client_id_) - 1] = '\0';
+    memset(&runtime->password_saved_, 0, sizeof(runtime->password_saved_));
+    strncpy(runtime->password_saved_, password.c_str(),
+            sizeof(runtime->password_saved_) - 1);
+    runtime->password_saved_[sizeof(runtime->password_saved_) - 1] = '\0';
 
-      memset(&runtime->password_saved_, 0, sizeof(runtime->password_saved_));
-      strncpy(runtime->password_saved_, password.c_str(),
-              sizeof(runtime->password_saved_) - 1);
-      runtime->password_saved_[sizeof(runtime->password_saved_) - 1] = '\0';
+    memset(&runtime->self_hosted_id_, 0, sizeof(runtime->self_hosted_id_));
+    strncpy(runtime->self_hosted_id_, client_id,
+            sizeof(runtime->self_hosted_id_) - 1);
+    runtime->self_hosted_id_[sizeof(runtime->self_hosted_id_) - 1] = '\0';
 
-      memset(&runtime->self_hosted_id_, 0, sizeof(runtime->self_hosted_id_));
-      strncpy(runtime->self_hosted_id_, client_id,
-              sizeof(runtime->self_hosted_id_) - 1);
-      runtime->self_hosted_id_[sizeof(runtime->self_hosted_id_) - 1] = '\0';
+    LOG_DEBUG("Use self-hosted client id [{}] and save to cache file", id);
 
-      LOG_DEBUG("Use self-hosted client id [{}] and save to cache file", id);
-
-      runtime->settings_.PersistSelfHostedIdentity(client_id);
-    } else {
-      memset(&runtime->client_id_, 0, sizeof(runtime->client_id_));
-      strncpy(runtime->client_id_, id.c_str(), sizeof(runtime->client_id_) - 1);
-      runtime->client_id_[sizeof(runtime->client_id_) - 1] = '\0';
-
-      memset(&runtime->password_saved_, 0, sizeof(runtime->password_saved_));
-      strncpy(runtime->password_saved_, password.c_str(),
-              sizeof(runtime->password_saved_) - 1);
-      runtime->password_saved_[sizeof(runtime->password_saved_) - 1] = '\0';
-
-      memset(&runtime->client_id_with_password_, 0,
-             sizeof(runtime->client_id_with_password_));
-      strncpy(runtime->client_id_with_password_, client_id,
-              sizeof(runtime->client_id_with_password_) - 1);
-      runtime
-          ->client_id_with_password_[sizeof(runtime->client_id_with_password_) -
-                                     1] = '\0';
-
-      LOG_DEBUG("Use client id [{}] and save id into cache file", id);
-      runtime->settings_.Save();
-    }
+    runtime->settings_.PersistSelfHostedIdentity(client_id);
 #if defined(__linux__) && !defined(__OHOS__)
     HeadlessConsole::Instance().SetIdentity(id + "@" + password);
 #endif
