@@ -21,12 +21,22 @@ if [[ -z "${current}" ]] || ! dpkg --compare-versions "${current}" ge "${XMAKE_M
     *) echo "unsupported architecture for Xmake bundle: ${arch}" >&2; exit 1 ;;
   esac
   tmp="$(mktemp -d)"
-  curl -fsSL -o "${tmp}/${asset}" \
+  curl -fsSL --retry 3 -o "${tmp}/${asset}" \
     "https://github.com/xmake-io/xmake/releases/download/v${XMAKE_MIN_VERSION}/${asset}"
+  echo "Downloaded Xmake bundle: $(stat -c%s "${tmp}/${asset}") bytes"
   chmod +x "${tmp}/${asset}"
+  # Replace the xmake that PATH actually resolves to; the image may install
+  # it outside /usr/local/bin, which is why installing there alone is not enough.
+  existing="$(command -v xmake || true)"
+  if [[ -n "${existing}" ]]; then
+    echo "Replacing ${existing}"
+    install -m 0755 "${tmp}/${asset}" "${existing}"
+  fi
   install -m 0755 "${tmp}/${asset}" /usr/local/bin/xmake
+  hash -r
   rm -rf "${tmp}"
 fi
+echo "xmake resolves to: $(command -v xmake)"
 xmake --version
 
 # --- Verify build image ---------------------------------------------------
