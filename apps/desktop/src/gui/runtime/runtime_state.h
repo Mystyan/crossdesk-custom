@@ -156,10 +156,10 @@ struct UserSettingsState {
   int video_encode_format_button_value_ = 0;
   char signal_server_ip_[256] = "crossdesk.mystyan.com";
   char signal_server_port_[6] = "19090";
-  bool enable_self_hosted_ = true;
+  bool enable_self_hosted_ = false;
   int language_button_value_last_ = 0;
   int video_encode_format_button_value_last_ = 0;
-  bool enable_self_hosted_last_ = true;
+  bool enable_self_hosted_last_ = false;
   bool enable_autostart_ = false;
   bool enable_autostart_last_ = false;
   bool enable_daemon_ = false;

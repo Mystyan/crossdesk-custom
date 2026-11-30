@@ -244,8 +244,8 @@ int GuiRuntime::CreateConnectionPeer() {
   }
   params_.use_cfg_file = false;
 
-  std::string signal_server_ip = config_center_->GetSignalServerHost();
-  int signal_server_port = config_center_->GetSignalServerPort();
+  std::string signal_server_ip = config_center_->GetActiveSignalServerHost();
+  int signal_server_port = config_center_->GetActiveSignalServerPort();
 
   bool use_cached_id = false;
 #if defined(__linux__) && !defined(__OHOS__)
@@ -278,10 +278,9 @@ int GuiRuntime::CreateConnectionPeer() {
         "Using empty id for self-hosted server, server will assign new id");
   }
 
-  const bool self_hosted = config_center_->IsSelfHosted();
   const std::string pending_identity =
-      settings_.PendingPasswordChangeIdentity(
-          self_hosted, signal_server_ip, signal_server_port);
+      settings_.PendingPasswordChangeIdentity(true, signal_server_ip,
+                                              signal_server_port);
   bool try_pending_identity = false;
   {
     std::lock_guard<std::mutex> lock(password_change_mutex_);
@@ -299,8 +298,7 @@ int GuiRuntime::CreateConnectionPeer() {
                            !pending_identity.empty();
   }
 
-  const char *active_identity =
-      self_hosted ? self_hosted_user_id_ : client_id_with_password_;
+  const char *active_identity = self_hosted_user_id_;
 #if defined(__linux__) && !defined(__OHOS__)
   // Publish the committed identity; an unconfirmed recovery credential must
   // not be advertised as the current connection password.

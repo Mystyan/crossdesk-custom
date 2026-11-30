@@ -191,8 +191,12 @@ int ConfigCenter::Load() {
       persist_config_migration = true;
     }
   }
-  // The public/official identity mode has been removed: the client always
-  // talks to the self-hosted server configured here.
+  // Official/public mode has been removed. The switch now only selects the
+  // endpoint: off uses the built-in self-hosted server, on uses the configured
+  // one. Identity handling is self-hosted in both cases.
+  enable_self_hosted_ =
+      ini_->GetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
+
   const char* signal_server_host_value =
       ini_->GetValue(section_, "signal_server_host", nullptr);
   const bool has_saved_host =
@@ -220,10 +224,6 @@ int ConfigCenter::Load() {
   if (!has_saved_port) {
     ini_->SetLongValue(section_, "signal_server_port",
                        static_cast<long>(signal_server_port_));
-    persist_config_migration = true;
-  }
-  if (!ini_->GetBoolValue(section_, "enable_self_hosted", true)) {
-    ini_->SetBoolValue(section_, "enable_self_hosted", true);
     persist_config_migration = true;
   }
   enable_autostart_ =
@@ -353,7 +353,7 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "enable_turn",
                     turn_mode_ != TURN_MODE::DISABLED);
   ini_->SetBoolValue(section_, "enable_srtp", true);
-  ini_->SetBoolValue(section_, "enable_self_hosted", true);
+  ini_->SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
   ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
   ini_->SetLongValue(section_, "signal_server_port",
                     static_cast<long>(signal_server_port_));
@@ -395,7 +395,7 @@ std::string ConfigCenter::ExportSharedHostConfig() const {
   CSimpleIniA host;
   host.SetUnicode(true);
   host.SetLongValue(section_, "shared_identity_config_version", 1);
-  host.SetBoolValue(section_, "enable_self_hosted", true);
+  host.SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
   host.SetValue(section_, "signal_server_host", signal_server_host_.c_str());
   host.SetLongValue(section_, "signal_server_port", signal_server_port_);
   host.SetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
@@ -424,6 +424,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
   host.SetUnicode(true);
   if (host.LoadData(contents.c_str(), contents.size()) < 0 ||
       host.GetLongValue(section_, "shared_identity_config_version", 0) != 1) return -1;
+  const bool self_hosted = host.GetBoolValue(section_, "enable_self_hosted", false);
   const std::string server = host.GetValue(section_, "signal_server_host", "");
   const long port = host.GetLongValue(section_, "signal_server_port", 0);
   const long turn = host.GetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
@@ -445,8 +446,9 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
   if (effective_port < 1 || effective_port > 65535) effective_port = server_port_default_;
   MiniRtcSignalServerAddress address{};
   if (!IsValidTurnModeValue(turn) || codec < 0 || codec > static_cast<long>(VIDEO_ENCODE_FORMAT::H265) ||
-      MiniRtcParseSignalServerAddress(effective_server.data(), effective_server.size(), &address) != 0) return -1;
-  if (StoreValues({{"enable_self_hosted", "true"},
+      (self_hosted &&
+       MiniRtcParseSignalServerAddress(effective_server.data(), effective_server.size(), &address) != 0)) return -1;
+  if (StoreValues({{"enable_self_hosted", self_hosted ? "true" : "false"},
                    {"signal_server_host", effective_server}, {"signal_server_port", std::to_string(effective_port)},
                    {"turn_mode", std::to_string(turn)}, {"video_encode_format", std::to_string(codec)},
                    {"desktop_realtime_rate_control", realtime_rc ? "true" : "false"},
@@ -459,6 +461,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
     if (save_failed) *save_failed = true;
     return -1;
   }
+  enable_self_hosted_ = self_hosted;
   signal_server_host_ = effective_server;
   signal_server_port_ = static_cast<int>(effective_port);
   turn_mode_ = static_cast<TURN_MODE>(turn);
@@ -571,8 +574,12 @@ int ConfigCenter::SetServerPort(int port) {
 }
 
 int ConfigCenter::SetSelfHosted(bool enabled) {
-  // Official/public mode has been removed; the client is always self-hosted.
-  (void)enabled;
+  // The switch only selects the endpoint; identity handling is always
+  // self-hosted.
+  if (enabled && (signal_server_host_.empty() || signal_server_port_ < 1 ||
+                  signal_server_port_ > 65535)) return -1;
+  if (StoreValues({{"enable_self_hosted", enabled ? "true" : "false"}}) != 0) return -1;
+  enable_self_hosted_ = enabled;
   return 0;
 }
 
@@ -879,6 +886,14 @@ int ConfigCenter::GetSignalServerPort() const {
              : signal_server_port_;
 }
 
+std::string ConfigCenter::GetActiveSignalServerHost() const {
+  return IsSelfHosted() ? GetSignalServerHost() : GetDefaultServerHost();
+}
+
+int ConfigCenter::GetActiveSignalServerPort() const {
+  return IsSelfHosted() ? GetSignalServerPort() : GetDefaultSignalServerPort();
+}
+
 std::string ConfigCenter::GetDefaultServerHost() const {
   return signal_server_host_default_;
 }
@@ -887,7 +902,7 @@ int ConfigCenter::GetDefaultSignalServerPort() const {
   return server_port_default_;
 }
 
-bool ConfigCenter::IsSelfHosted() const { return true; }
+bool ConfigCenter::IsSelfHosted() const { return enable_self_hosted_; }
 
 bool ConfigCenter::IsEnableAutostart() const {
 #ifdef _WIN32

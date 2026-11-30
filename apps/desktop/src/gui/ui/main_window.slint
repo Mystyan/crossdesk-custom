@@ -3259,7 +3259,7 @@ export component MainWindow inherits Window {
                             SettingsToggleRow {
                                 label: UiStrings.self-hosted;
                                 label-reserve: self-host-edit.width + 84px;
-                                checked <=> root.self-hosted-enabled; enabled: false; divider: false;
+                                checked <=> root.self-hosted-enabled; enabled: !root.settings-session-active; divider: false;
                                 self-host-edit := SettingsButton {
                                     x: parent.width - self.width - 60px; y: 4px;
                                     width: self-host-edit-metrics.preferred-width + 24px; height: 28px;

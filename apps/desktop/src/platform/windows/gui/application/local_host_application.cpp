@@ -23,8 +23,8 @@ TrustedDevices::Device ReadDevice(const Json& message) {
           message.at("device").get<std::string>()};
 }
 auto ServerSettings(const ConfigCenter& config) {
-  return std::tuple(config.IsSelfHosted(), config.GetSignalServerHost(),
-                    config.GetSignalServerPort());
+  return std::tuple(true, config.GetActiveSignalServerHost(),
+                    config.GetActiveSignalServerPort());
 }
 }  // namespace
 
@@ -102,7 +102,7 @@ void GuiRuntime::PublishLocalHostStatus() {
     password_pending = password_change_pending_ || credential_recovery_in_progress_;
   }
   Json status{{"op", "status"}, {"online", signal_connected_.load()},
-      {"identity", settings_.ActiveIdentity()}, {"self_hosted", config_center_->IsSelfHosted()},
+      {"identity", settings_.ActiveIdentity()}, {"self_hosted", true},
       {"controllers", std::move(controllers)},
       {"capture", screen_capturer_is_started_ && host_capture_tick_ != 0 &&
                   SDL_GetTicks() - host_capture_tick_.load() < 2000},
@@ -308,8 +308,8 @@ void GuiApplication::TickLocalHost() {
           const bool register_device = op == "register_device";
           const bool target_matches = !register_device ||
               (message.at("device") == std::string(client_id_) &&
-               message.at("server") == config_center_->GetSignalServerHost() &&
-               message.at("port") == config_center_->GetSignalServerPort());
+               message.at("server") == config_center_->GetActiveSignalServerHost() &&
+               message.at("port") == config_center_->GetActiveSignalServerPort());
           const bool accepted = target_matches && !HasActiveSession() &&
                                 ForceSignalReconnect(register_device) == 0;
           if (message.contains("request")) {

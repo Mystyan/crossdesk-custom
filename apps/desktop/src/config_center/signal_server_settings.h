@@ -16,8 +16,8 @@ namespace crossdesk {
 // The client always uses the self-hosted identity namespace and endpoint;
 // the official public mode has been removed.
 inline auto GetSignalServerSettings(const ConfigCenter& config) {
-  return std::make_tuple(true, config.GetSignalServerHost(),
-                         config.GetSignalServerPort());
+  return std::make_tuple(true, config.GetActiveSignalServerHost(),
+                         config.GetActiveSignalServerPort());
 }
 
 }  // namespace crossdesk

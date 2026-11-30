@@ -107,6 +107,10 @@ class ConfigCenter {
   bool IsEnableSrtp() const;
   std::string GetSignalServerHost() const;
   int GetSignalServerPort() const;
+  // Endpoint actually used for connections: the configured server when the
+  // switch is on, otherwise the built-in self-hosted server.
+  std::string GetActiveSignalServerHost() const;
+  int GetActiveSignalServerPort() const;
   std::string GetDefaultServerHost() const;
   int GetDefaultSignalServerPort() const;
   bool IsSelfHosted() const;
@@ -157,6 +161,7 @@ class ConfigCenter {
   std::string signal_server_host_default_ = "crossdesk.mystyan.com";
   int signal_server_port_ = 19090;
   int server_port_default_ = 19090;
+  bool enable_self_hosted_ = false;
   bool enable_autostart_ = false;
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{true};

@@ -43,7 +43,6 @@ public:
   // Restores the public-server identity kept in the in-memory cache fields.
   // This must run when switching away from a self-hosted server so signal
   // callbacks are matched against the identity used by the replacement peer.
-  bool ActivateCachedPublicIdentity();
   void PersistSelfHostedIdentity(const char *client_id);
 
   // Password rotation is deliberately persisted in two phases. The active

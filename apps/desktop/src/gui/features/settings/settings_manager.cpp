@@ -366,9 +366,7 @@ bool SettingsManager::ReadV2Locked() {
 
 std::string SettingsManager::ActiveIdentity() const {
   std::lock_guard<std::mutex> lock(cache_mutex_);
-  return owner_.config_center_->IsSelfHosted()
-             ? cache_v2_.self_hosted_id
-             : cache_v2_.client_id_with_password;
+  return cache_v2_.self_hosted_id;
 }
 
 int SettingsManager::Load() {
@@ -451,8 +449,6 @@ int SettingsManager::Load() {
 
   lock.unlock();
 
-  ActivateCachedPublicIdentity();
-
   legacy_history_ =
       std::make_shared<Thumbnail>(owner_.cache_path_ + "/thumbnails/",
                                   owner_.aes128_key_, owner_.aes128_iv_);
@@ -509,25 +505,6 @@ bool SettingsManager::LoadCachedSelfHostedIdentity() {
   return true;
 }
 
-bool SettingsManager::ActivateCachedPublicIdentity() {
-  if (owner_.client_id_with_password_[0] == '\0') {
-    std::memset(owner_.client_id_, 0, sizeof(owner_.client_id_));
-    std::memset(owner_.password_saved_, 0, sizeof(owner_.password_saved_));
-    return false;
-  }
-
-  const char *at_pos = std::strchr(owner_.client_id_with_password_, '@');
-  if (at_pos == nullptr) {
-    CopyString(owner_.client_id_, owner_.client_id_with_password_);
-    std::memset(owner_.password_saved_, 0, sizeof(owner_.password_saved_));
-  } else {
-    const std::string id(owner_.client_id_with_password_,
-                         at_pos - owner_.client_id_with_password_);
-    CopyString(owner_.client_id_, id.c_str());
-    CopyString(owner_.password_saved_, at_pos + 1);
-  }
-  return owner_.client_id_[0] != '\0';
-}
 
 void SettingsManager::ActivateIdentity(const char *identity,
                                        bool self_hosted) {

@@ -3352,16 +3352,12 @@ bool GuiApplication::RequestPasswordChange(const std::string &password) {
     password_change_error_.clear();
   }
 
-  const bool self_hosted = config_center_->IsSelfHosted();
   const std::string server_host =
-      self_hosted ? config_center_->GetSignalServerHost()
-                  : config_center_->GetDefaultServerHost();
-  const int server_port =
-      self_hosted ? config_center_->GetSignalServerPort()
-                  : config_center_->GetDefaultSignalServerPort();
+      config_center_->GetActiveSignalServerHost();
+  const int server_port = config_center_->GetActiveSignalServerPort();
   const std::string pending_identity = std::string(client_id_) + "@" + password;
   if (!settings_.StagePendingPasswordChange(
-          pending_identity, self_hosted, server_host, server_port, request_id)) {
+          pending_identity, true, server_host, server_port, request_id)) {
     std::lock_guard<std::mutex> lock(password_change_mutex_);
     password_change_pending_ = false;
     pending_password_change_request_id_.clear();
@@ -3485,12 +3481,10 @@ void GuiApplication::HandleCredentialRecovery() {
   if (action == CredentialRecoveryAction::ResumePending) {
     // Key authentication proves device ownership, not which password committed.
     // Replay the durable request and promote only its successful server reply.
-    const bool self_hosted = config_center_->IsSelfHosted();
     std::string request_id;
-    const auto identity = settings_.PendingPasswordChangeIdentity(self_hosted,
-        self_hosted ? config_center_->GetSignalServerHost() : config_center_->GetDefaultServerHost(),
-        self_hosted ? config_center_->GetSignalServerPort() : config_center_->GetDefaultSignalServerPort(),
-        &request_id);
+    const auto identity = settings_.PendingPasswordChangeIdentity(true,
+        config_center_->GetActiveSignalServerHost(),
+        config_center_->GetActiveSignalServerPort(), &request_id);
     const auto at = identity.find('@');
     if (!peer_ || !signal_connected_ || at == std::string::npos || request_id.empty() ||
         identity.substr(0, at) != client_id_) return;

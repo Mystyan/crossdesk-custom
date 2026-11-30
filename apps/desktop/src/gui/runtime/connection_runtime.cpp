@@ -308,7 +308,7 @@ int GuiRuntime::RequestSingleDevicePresence(const std::string& remote_id,
 }
 
 bool GuiRuntime::CanRegisterDevice() {
-  if (signal_connected_ || !peer_ || !config_center_->IsSelfHosted()) return false;
+  if (signal_connected_ || !peer_) return false;
   {
     std::lock_guard lock(password_change_mutex_);
     if (password_change_pending_ || credential_recovery_in_progress_) return false;
@@ -333,8 +333,8 @@ int GuiRuntime::ForceSignalReconnect(bool register_device) {
     if (register_device) {
       message["op"] = "register_device";
       message["device"] = std::string(client_id_);
-      message["server"] = config_center_->GetSignalServerHost();
-      message["port"] = config_center_->GetSignalServerPort();
+      message["server"] = config_center_->GetActiveSignalServerHost();
+      message["port"] = config_center_->GetActiveSignalServerPort();
     }
     if (!SendLocalHostCommand(std::move(message))) {
       if (register_device || !local_host_) return -1;
@@ -755,7 +755,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->local_id_ = "C-" + std::string(client_id_);
         props->remote_id_ = remote_id;
         props->device_preference_key_ = nlohmann::json::array({"signal",
-            config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
+            config_center_->GetActiveSignalServerHost(), config_center_->GetActiveSignalServerPort(),
             remote_id}).dump();
         props->wall_managed_ = background;
         props->stream_window_open_ = !background;
