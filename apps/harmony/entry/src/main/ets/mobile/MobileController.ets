@@ -50,8 +50,8 @@ export class MobileState {
   privacyAvailable: boolean = false;
   modal: string = '';
   notice: string = '';
-  server: string = 'api.crossdesk.cn';
-  port: string = '9099';
+  server: string = 'crossdesk.mystyan.com';
+  port: string = '19090';
   remote: string = '';
   password: string = '';
   remember: boolean = false;
@@ -163,8 +163,8 @@ export class MobileController {
     this.context = context; this.store = new MobileStore(context);
     this.resolutionStore = new RemoteResolutionStore((key: string) => this.store.text(key, '[]'),
       (key: string, value: string) => this.store.put(key, value));
-    this.state.consent = this.store.flag('consent'); this.state.server = this.store.text('server', 'api.crossdesk.cn');
-    this.state.port = this.store.text('port', '9099'); this.state.remote = this.store.text('lastRemote');
+    this.state.consent = this.store.flag('consent'); this.state.server = this.store.text('server', 'crossdesk.mystyan.com');
+    this.state.port = this.store.text('port', '19090'); this.state.remote = this.store.text('lastRemote');
     this.state.relative = this.store.flag('relative', true); this.state.videoPreference = this.store.number('videoPreference', 1);
     this.state.autoLandscape = this.store.flag('autoLandscape', false);
     this.state.previews = this.store.flag('previews');

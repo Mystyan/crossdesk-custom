@@ -504,7 +504,7 @@ class MobileSession {
   std::unique_ptr<mobile_controller::DeviceTrustIdentity> trust_;
   std::string server_,logs_,login_,controller_login_,remote_,directory_,preview_directory_,preview_path_,version_;
   std::vector<DisplayResolutionPreference> preferred_display_resolutions_;
-  int port_=9099,signal_status_=-1;
+  int port_=19090,signal_status_=-1;
   uint64_t signal_generation_=0;
   mobile_controller::GameInput game_;
   mobile_controller::GamePointer game_pointer_;
