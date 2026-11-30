@@ -15,7 +15,7 @@ git config --global --add safe.directory "$PWD" >/dev/null 2>&1 || true
 # containers cannot reach; switch them to HTTPS before installing packages.
 for list in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
   [[ -f "${list}" ]] || continue
-  sed -i -E 's|http://(archive|security|ports)\.ubuntu\.com|https://\1.ubuntu.com|g' "${list}"
+  sed -i -E 's#http://(archive|security|ports)\.ubuntu\.com#https://\1.ubuntu.com#g' "${list}"
 done
 
 # --- Ensure minimum Xmake version ----------------------------------------
