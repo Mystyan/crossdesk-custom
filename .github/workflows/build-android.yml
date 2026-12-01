@@ -266,8 +266,41 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
               stream.write(f"Android {version}: arm64, API 26+, 16 KB aligned.\n\n"
                            "Debug APK uses an ephemeral CI debug key; it is for testing and may require uninstalling an existing build. "
-                           "The Release APK is unsigned and needs your own signing before installation.\n\n"
+                           "The Release APK is signed with the fixed CrossDesk Custom key.\n\n"
                            "Debug and Release APKs built and packaged; APK checks passed.\n")
+
+      - name: Sign Release APK with the fixed project key
+        env:
+          ANDROID_SIGNING_PASSWORD: "de45eb88be7be664af96719ec58aa3a1"
+        run: |
+          set -euo pipefail
+          umask 077
+          version="${ANDROID_ARTIFACT_VERSION}"
+          tools="${ANDROID_HOME}/build-tools/36.0.0"
+          output="${RUNNER_TEMP}/crossdesk-android/signed"
+          mkdir -p "${output}"
+          "${tools}/zipalign" -P 16 -f 4 \
+            "${RUNNER_TEMP}/crossdesk-android/unsigned/crossdesk-android-arm64-unsigned-${version}.apk" \
+            "${RUNNER_TEMP}/crossdesk-aligned.apk"
+          "${tools}/apksigner" sign \
+            --ks ".github/signing/android/release.keystore" \
+            --ks-key-alias crossdesk \
+            --ks-pass env:ANDROID_SIGNING_PASSWORD \
+            --key-pass env:ANDROID_SIGNING_PASSWORD \
+            --out "${output}/crossdesk-android-arm64-${version}.apk" \
+            "${RUNNER_TEMP}/crossdesk-aligned.apk"
+          "${tools}/apksigner" verify --verbose --print-certs \
+            "${output}/crossdesk-android-arm64-${version}.apk"
+          "${tools}/zipalign" -c -P 16 -v 4 \
+            "${output}/crossdesk-android-arm64-${version}.apk"
+          rm -f "${RUNNER_TEMP}/crossdesk-aligned.apk"
+
+      - name: Upload signed Release APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: crossdesk-android-arm64-signed-${{ steps.package.outputs.version }}
+          path: ${{ runner.temp }}/crossdesk-android/signed/*.apk
+          if-no-files-found: error
 
       - name: Upload unsigned Release APK
         uses: actions/upload-artifact@v6

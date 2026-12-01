@@ -384,10 +384,22 @@ jobs:
           xmake f --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true -y
           xmake b -vy crossdesk
 
+      - name: Sign Windows binaries
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\apps\desktop\scripts\windows\sign_windows.ps1" `
+            -Directory "${{ github.workspace }}\build\windows\x64\release"
+
       - name: Package
         shell: pwsh
         run: |
           & "${{ github.workspace }}\apps\desktop\scripts\windows\pkg_x64.ps1" $env:VERSION_NUM
+
+      - name: Sign Windows installer
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\apps\desktop\scripts\windows\sign_windows.ps1" `
+            -File "${{ github.workspace }}\apps\desktop\scripts\windows\crossdesk-win-x64-${{ env.VERSION_NUM }}.exe"
 
       - name: Upload unsigned Windows installer for test signing
         if: github.event_name == 'workflow_dispatch' && inputs.sign_windows_test
@@ -439,6 +451,12 @@ jobs:
         run: |
           xmake f --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true --CROSSDESK_PORTABLE=true -y
           xmake b -vy crossdesk
+
+      - name: Sign portable Windows binaries
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\apps\desktop\scripts\windows\sign_windows.ps1" `
+            -Directory "${{ github.workspace }}\build\windows\x64\release"
 
       - name: Package Portable
         shell: pwsh
