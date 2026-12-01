@@ -18,52 +18,11 @@
 
 </div>
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/17514?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/17514" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/daily?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/weekly?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/17514?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-17514" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/17514/monthly?language=C%2B%2B" alt="kunkundi%2Fcrossdesk | Trendshift" width="250" height="55"/></a>
-</p>
-
-## Специальный спонсор
-
-<table border="1">
-<tbody>
-  <tr>
-    <td align="center" valign="middle" width="160">
-      <a href="https://crossdesk.hualong-ai.com/">
-        <img src="apps/desktop/src/gui/ui/icons/sponsors/hualongai.png" width="128" height="128" alt="HuaLongAI 华龙算力" />
-      </a>
-    </td>
-    <td valign="middle">
-      <p><strong><a href="https://crossdesk.hualong-ai.com/">HuaLongAI 华龙算力</a></strong></p>
-      <p>HuaLongAI предоставляет доступ по API к Codex, Kiro без инъекций и моделям семейства Claude. По данным компании, все модели поступают напрямую от официальных поставщиков без подмены, а средний показатель SLA превышает 99,2 %. Детализация до токена позволяет проверить каждое списание. Для организаций доступны договоры и счета.</p>
-    </td>
-  </tr>
-</tbody>
-<tbody>
-  <tr>
-    <td align="center" valign="middle" width="160">
-      <a href="https://zhenapi.ai/p/crossdesk">
-        <img src="apps/desktop/src/gui/ui/icons/sponsors/zhenapi.png" width="128" height="128" alt="ZhenAPI.AI 真API" />
-      </a>
-    </td>
-    <td valign="middle">
-      <p><strong><a href="https://zhenapi.ai/p/crossdesk">ZhenAPI.AI 真API</a></strong></p>
-      <p>Надёжная корпоративная платформа с прозрачными условиями доступа по API ко всем моделям Claude, Codex, GPT, Gemini, DeepSeek и других семейств. Все модели доступны напрямую от официальных поставщиков, с полной функциональностью и без подмены. Оплата по факту использования, средства на балансе не сгорают. При регистрации начисляется бесплатный пробный кредит. Для организаций доступны договоры и счета.</p>
-    </td>
-  </tr>
-</tbody>
-</table>
-
 ## О проекте
 
 CrossDesk позволяет подключаться к компьютеру из настольного или мобильного приложения, браузера и терминала. В DeskHub можно собрать несколько рабочих столов на одном экране. В основе CrossDesk лежит [MiniRTC](https://github.com/kunkundi/minirtc). Сервер можно развернуть самостоятельно.
 
-[Возможности](#features) · [Загрузка и платформы](#download) · [Сборка](#build) · [Быстрый старт](#quick-start) · [Терминальный клиент](#cli) · [Агенты и MCP](#mcp) · [Подключение по IP](#lan-direct) · [Доверенные устройства](#trusted-devices) · [Снимки экрана](#preview) · [Руководство пользователя](docs/USER_GUIDE_EN.md) · [Свой сервер](#self-hosting) · [Документация и обратная связь](#development) · [Поддержать проект](#sponsor)
+[Возможности](#features) · [Загрузка и платформы](#download) · [Сборка](#build) · [Быстрый старт](#quick-start) · [Терминальный клиент](#cli) · [Агенты и MCP](#mcp) · [Подключение по IP](#lan-direct) · [Доверенные устройства](#trusted-devices) · [Снимки экрана](#preview) · [Руководство пользователя](docs/USER_GUIDE_EN.md) · [Свой сервер](#self-hosting) · [Документация и обратная связь](#development)
 
 <a id="features"></a>
 
@@ -363,40 +322,6 @@ crossdesk-cli 123456789 --renderer kitty
 - [Версии и релизы](docs/VERSIONING.md) (на китайском) — согласование версий компонентов, нумерация релизов и манифесты обновлений.
 
 Откройте **Отзывы и предложения** в главном меню настольного клиента, чтобы экспортировать диагностические журналы и [сообщить о проблеме](https://github.com/kunkundi/crossdesk/issues). Укажите ОС и версию CrossDesk на обоих устройствах, режим подключения, сообщение об ошибке и шаги для её воспроизведения. Перед публикацией проверьте, нет ли в журналах и снимках экрана личных данных. См. [экспорт диагностических журналов](docs/USER_GUIDE_EN.md#feedback).
-
-<a id="sponsor"></a>
-
-## Спонсоры и поддержка
-
-### Нас поддерживают
-
-<p>
-  <a href="https://afdian.com/u/41c14324f4b511ee8d785254001e7c00"><img src="docs/images/backers/tantiancheng.png" width="48" height="48" alt="TanTianCheng" /></a>
-  <a href="https://afdian.com/u/0229e818d9a711f1b32852540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_KwnM" /></a>
-  <a href="https://afdian.com/u/1dfe098add7011f180f252540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_k7rE" /></a>
-  <a href="https://afdian.com/u/52890a84df4011f1be6a525400c8052f"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_52890" /></a>
-  <a href="https://afdian.com/u/49d40918e87311efb07a5254001e7c00"><img src="docs/images/backers/xs-guend.png" width="48" height="48" alt="XS.GUEND" /></a>
-  <a href="https://afdian.com/u/e9addbece5b211f1970052540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_e9add" /></a>
-  <a href="https://afdian.com/u/ec7329c4bc1511eda50252540025c377"><img src="docs/images/backers/afdian-avatar-yellow.png" width="48" height="48" alt="爱发电用户_ucXS" /></a>
-  <a href="https://afdian.com/u/16035876e7dd11f19a125254001e7c00"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="爱发电用户_Bvxr" /></a>
-  <a href="https://afdian.com/u/16e41a40e81011f1916a52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_YBPw" /></a>
-  <a href="https://afdian.com/u/71c92d5ea13f11ed9aa55254001e7c00"><img src="docs/images/backers/wang-songya.png" width="48" height="48" alt="汪凇涯" /></a>
-  <a href="https://afdian.com/u/6015f4c0e88011f184be525400c8052f"><img src="docs/images/backers/afdian-avatar-blue.png" width="48" height="48" alt="Google" /></a>
-  <a href="https://afdian.com/u/6d43b79ce9b411f198c952540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_6d43b" /></a>
-  <a href="https://afdian.com/u/415f656eea1711f187dd52540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_3kYf" /></a>
-  <a href="https://afdian.com/u/24dcb50cebc211f1a8a852540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_24dcb" /></a>
-  <a href="https://afdian.com/u/7ce8a018ebcb11f1ad9352540025c377"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_7ce8a" /></a>
-  <a href="https://afdian.com/u/c01fb29cc9c011efa6c052540025c377"><img src="docs/images/backers/trixie.png" width="48" height="48" alt="Trixie" /></a>
-  <a href="https://afdian.com/u/42db1258ebed11f18cfa5254001e7c00"><img src="docs/images/backers/afdian-avatar-purple.png" width="48" height="48" alt="爱发电用户_42db1" /></a>
-</p>
-
-### Как поддержать проект
-
-Если вы пользуетесь CrossDesk и хотите поддержать разработку, тестирование на разных платформах и сопровождение проекта, это можно сделать через одну из площадок ниже. Спасибо за поддержку!
-
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-FF6433?logo=kofi&logoColor=white)](https://ko-fi.com/kunkundi)
-[![GitHub Sponsors](https://img.shields.io/badge/GitHub_Sponsors-C93C45?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/kunkundi)
-[![AFDIAN](https://img.shields.io/badge/AFDIAN-946CE6?logo=afdian&logoColor=white)](https://afdian.com/a/kunkundi)
 
 ## Благодарности и лицензия
 
