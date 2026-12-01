@@ -10,7 +10,6 @@
 #include <nlohmann/json.hpp>
 
 #include "rd_log.h"
-#include "linux_update_download.h"
 #ifndef __OHOS__
 #include "updater/update_core.h"
 #include "updater/update_platform.h"
@@ -24,6 +23,14 @@
 namespace crossdesk {
 
 namespace {
+
+constexpr const char* kManifestOrigin = "https://github.com";
+constexpr const char* kManifestPath =
+    "/Mystyan/crossdesk-custom/releases/latest/download/version.json";
+constexpr const char* kReleasePageUrl =
+    "https://github.com/Mystyan/crossdesk-custom/releases/latest";
+constexpr const char* kAssetPrefix =
+    "https://github.com/Mystyan/crossdesk-custom/releases/download/";
 
 void LogHttpError(const httplib::Result& result) {
   LOG_WARN("Failed to fetch version.json: error={}, message={}",
@@ -104,10 +111,47 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
 }
 #endif
 
+#if !defined(__OHOS__)
+void FillDownloadInfo(const nlohmann::json& manifest,
+                      const std::string& platform, VersionInfo* info) {
+  if (!info || platform.empty()) {
+    return;
+  }
+  try {
+    const auto& download = manifest.at("downloads").at(platform);
+    const auto url = download.value("url", std::string{});
+    const auto filename = download.value("filename", std::string{});
+    const auto sha256 = download.value("sha256", std::string{});
+    const auto size = download.value("size", std::uint64_t{0});
+    if (url.rfind(kAssetPrefix, 0) != 0 || filename.empty() ||
+        url.size() < filename.size() ||
+        url.compare(url.size() - filename.size(), filename.size(), filename) != 0) {
+      LOG_WARN("version.json download entry for {} is not a repository asset",
+               platform);
+      return;
+    }
+    info->download_url = url;
+    info->download_filename = filename;
+    info->download_sha256 = sha256;
+    info->download_size = size;
+  } catch (const nlohmann::json::exception&) {
+    LOG_WARN("version.json has no valid download entry for {}", platform);
+  }
+}
+#endif
+
 }  // namespace
 
+void ConfigureUpdateHttpClient(httplib::Client& client) {
+#if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
+  ConfigureLinuxCaCerts(&client);
+#else
+  (void)client;
+#endif
+}
+
 std::optional<VersionInfo> CheckUpdate() {
-  httplib::Client cli("https://version.crossdesk.cn");
+  httplib::Client cli(kManifestOrigin);
 
   cli.set_connection_timeout(5);
   cli.set_read_timeout(5);
@@ -115,48 +159,30 @@ std::optional<VersionInfo> CheckUpdate() {
   cli.set_max_timeout(15000);
   cli.set_follow_location(true);
 
-#if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
-  ConfigureLinuxCaCerts(&cli);
-#endif
+  ConfigureUpdateHttpClient(cli);
 
-  auto res = cli.Get("/version.json");
+  auto res = cli.Get(kManifestPath);
   if (res) {
     if (res->status == 200) {
       try {
         const auto manifest = nlohmann::json::parse(res->body);
         auto info = ParseVersionInfo(manifest);
         if (info) {
-#if defined(__OHOS__)
-          // A Linux package cannot be installed by Harmony's package manager.
-          // Until the manifest has a Harmony artifact, use the release website.
-          info->download_url = "https://crossdesk.cn";
-#elif defined(__linux__)
-          std::string architecture;
-#if defined(__x86_64__)
-          architecture = "amd64";
-#elif defined(__aarch64__)
-          architecture = "arm64";
-#endif
-          std::error_code error;
-          const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
-          info->download_url = LinuxUpdateDownloadUrl(
-              manifest, *info, architecture,
-              error ? std::filesystem::path{} : executable.parent_path());
-#endif
+          info->download_url = kReleasePageUrl;
 #ifndef __OHOS__
-          const auto platform = updater::PlatformKey(updater::ExecutablePath(),
-#if CROSSDESK_PORTABLE
-                                                     true
+          const auto platform = updater::PlatformKey(
+              updater::ExecutablePath(),
+#if defined(CROSSDESK_PORTABLE)
+              true
 #else
-                                                     false
+              false
 #endif
           );
-#if !defined(__linux__)
-          info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
-#endif
-#if !CROSSDESK_PORTABLE
-          if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
-            info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
+          FillDownloadInfo(manifest, platform, &(*info));
+#if !defined(CROSSDESK_PORTABLE)
+          // Signed envelopes remain optional; this fork publishes assets only.
+          info->update_envelope =
+              updater::SignedDownload(manifest.dump(), platform);
 #endif
 #endif
           LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",

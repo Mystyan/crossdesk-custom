@@ -7,6 +7,7 @@
 #ifndef _APP_VERSION_H_
 #define _APP_VERSION_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +22,10 @@ struct VersionInfo {
   int patch = -1;
   // Filled by the desktop updater for the installed package variant.
   std::string download_url;
+  // Direct release asset advertised by the GitHub update manifest.
+  std::string download_filename;
+  std::string download_sha256;
+  std::uint64_t download_size = 0;
   // Opaque signed desktop artifact envelope; ignored by mobile controllers.
   std::string update_envelope;
 };

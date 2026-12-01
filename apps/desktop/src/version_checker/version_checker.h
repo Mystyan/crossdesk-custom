@@ -10,10 +10,17 @@
 #include <nlohmann/json_fwd.hpp>
 #include <app_version.h>
 
+namespace httplib {
+class Client;
+}
+
 namespace crossdesk {
 
 std::optional<VersionInfo> ParseVersionInfo(const nlohmann::json& json);
 std::optional<VersionInfo> CheckUpdate();
+
+// Applies the platform TLS trust store to update HTTP clients.
+void ConfigureUpdateHttpClient(httplib::Client& client);
 
 }  // namespace crossdesk
 

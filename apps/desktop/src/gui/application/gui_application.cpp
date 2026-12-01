@@ -108,6 +108,7 @@
 #include "ui/release_notes_text.h"
 #include "ui/ui_localization.h"
 #include "update_checker.h"
+#include "update_installer.h"
 #if CROSSDESK_HAS_UPDATER
 #include "updater/update_controller.h"
 #endif
@@ -1388,6 +1389,7 @@ int GuiApplication::Run(bool login_launch) {
 #endif
   InitializeModules();
   update_checker_ = std::make_unique<UpdateChecker>(CROSSDESK_VERSION);
+  github_updater_ = std::make_unique<UpdateInstaller>(path_manager_->GetCachePath());
 #if CROSSDESK_HAS_UPDATER
   updater_ = std::make_unique<updater::Controller>(path_manager_->GetCachePath());
 #endif
@@ -2279,23 +2281,33 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #if CROSSDESK_HAS_UPDATER
     if (updater_ && updater_->busy()) updater_->Cancel();
 #endif
+    if (github_updater_) github_updater_->Cancel();
   });
   main->on_open_manual_download([this] {
     const auto& latest = update_checker_->latest();
     OpenUrl(latest && !latest->download_url.empty() ? latest->download_url
-                                                   : "https://crossdesk.cn");
+                                                   : "https://github.com/Mystyan/crossdesk-custom/releases");
   });
   main->on_open_download([this, main] {
 #if CROSSDESK_HAS_UPDATER
-    const auto& latest = update_checker_->latest();
+    const auto& signed_latest = update_checker_->latest();
     if (updater_ && updater_->busy()) return;
-    if (updater_ && latest && updater_->Available(latest->update_envelope)) {
+    if (updater_ && signed_latest &&
+        updater_->Available(signed_latest->update_envelope)) {
       main->set_about_open(false);
       main->set_update_open(true);
       main->set_update_confirm_open(true);
       return;
     }
 #endif
+    const auto& latest = update_checker_->latest();
+    if (github_updater_ && update_available_ && latest &&
+        github_updater_->Available(*latest)) {
+      main->set_about_open(false);
+      main->set_update_open(true);
+      main->set_update_confirm_open(true);
+      return;
+    }
     main->invoke_open_manual_download();
   });
   main->on_confirm_update([this, main] {
@@ -2303,18 +2315,31 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     for (const auto& window : {ui_->main, ui_->wall})
       window->set_update_confirm_open(false);
 #if CROSSDESK_HAS_UPDATER
-    const auto& latest = update_checker_->latest();
-    if (!updater_ || updater_->busy() || !latest ||
-        !updater_->Available(latest->update_envelope)) return;
-    updater_->Start(latest->update_envelope);
-    // Disable both windows immediately, before the next polling tick.
-    for (const auto& window : {ui_->main, ui_->wall}) {
-      window->set_update_install_busy(updater_->busy());
-      window->set_update_install_failed(
-          updater_->state() == updater::Controller::State::Failed);
-      window->set_update_install_status("");
+    const auto& signed_latest = update_checker_->latest();
+    if (updater_ && !updater_->busy() && signed_latest &&
+        updater_->Available(signed_latest->update_envelope)) {
+      updater_->Start(signed_latest->update_envelope);
+      // Disable both windows immediately, before the next polling tick.
+      for (const auto& window : {ui_->main, ui_->wall}) {
+        window->set_update_install_busy(updater_->busy());
+        window->set_update_install_failed(
+            updater_->state() == updater::Controller::State::Failed);
+        window->set_update_install_status("");
+      }
+      return;
     }
 #endif
+    const auto& latest = update_checker_->latest();
+    if (github_updater_ && !github_updater_->busy() && update_available_ &&
+        latest && github_updater_->Available(*latest)) {
+      github_updater_->Start(*latest);
+      for (const auto& window : {ui_->main, ui_->wall}) {
+        window->set_update_install_available(true);
+        window->set_update_install_busy(true);
+        window->set_update_install_failed(false);
+        window->set_update_install_status("");
+      }
+    }
   });
   about::Populate(ui_->Window(gallery_window));
   main->on_open_about_link([this](slint::SharedString url) {
@@ -3087,6 +3112,13 @@ void GuiApplication::Tick() {
 }
 
 void GuiApplication::PollUpdateCheck() {
+  bool install_available = false;
+  bool install_busy = false;
+  bool install_failed = false;
+  std::string install_status;
+  const int language = localization::detail::ClampLanguageIndex(localization_language_index_);
+  bool signed_active = false;
+
 #if CROSSDESK_HAS_UPDATER
   if (updater_) {
     // The event loop is running and initialization has completed.
@@ -3102,25 +3134,57 @@ void GuiApplication::PollUpdateCheck() {
     const auto& latest = update_checker_->latest();
     const bool can_install = latest && updater_->Available(latest->update_envelope);
     const bool failed = updater_->state() == updater::Controller::State::Failed;
-    const int language = localization::detail::ClampLanguageIndex(localization_language_index_);
-    std::string status;
-    if (updater_->busy()) {
-      status = localization::update_preparing[language];
-      if (updater_->state() == updater::Controller::State::Downloading)
-        status += " " + std::to_string(updater_->progress()) + "%";
-    } else if (failed) {
-      status = (can_install ? localization::update_install_failed[language]
-                            : localization::update_install_failed_manual[language]) +
-               "\n" + updater_->error();
-    }
-    for (const auto& main : {ui_->main, ui_->wall}) {
-      main->set_update_install_available(can_install);
-      main->set_update_install_busy(updater_->busy());
-      main->set_update_install_failed(failed);
-      main->set_update_install_status(UiText(status));
+    if (can_install || updater_->busy() || failed) {
+      signed_active = true;
+      install_available = can_install;
+      install_busy = updater_->busy();
+      install_failed = failed;
+      if (install_busy) {
+        install_status = localization::update_preparing[language];
+        if (updater_->state() == updater::Controller::State::Downloading)
+          install_status += " " + std::to_string(updater_->progress()) + "%";
+      } else if (failed) {
+        install_status =
+            (can_install ? localization::update_install_failed[language]
+                         : localization::update_install_failed_manual[language]) +
+            "\n" + updater_->error();
+      }
     }
   }
 #endif
+  if (github_updater_) {
+    // A ready result means the installer is running and this process can exit.
+    if (github_updater_->Poll()) {
+      exit_ = true;
+      return;
+    }
+    const auto& latest = update_checker_->latest();
+    const bool can_install =
+        update_available_ && latest && github_updater_->Available(*latest);
+    const bool failed =
+        github_updater_->state() == UpdateInstaller::State::Failed;
+    if (!signed_active &&
+        (can_install || github_updater_->busy() || failed)) {
+      install_available = can_install;
+      install_busy = github_updater_->busy();
+      install_failed = failed;
+      if (install_busy) {
+        install_status = localization::update_preparing[language] + " " +
+                         std::to_string(github_updater_->progress()) + "%";
+      } else if (failed) {
+        install_status =
+            (can_install ? localization::update_install_failed[language]
+                         : localization::update_install_failed_manual[language]) +
+            "\n" + github_updater_->error();
+      }
+    }
+  }
+  for (const auto& main : {ui_->main, ui_->wall}) {
+    main->set_update_install_available(install_available);
+    main->set_update_install_busy(install_busy);
+    main->set_update_install_failed(install_failed);
+    main->set_update_install_status(UiText(install_status));
+  }
   // The first tick runs after show()/event-loop startup. Poll never waits for
   // networking and all application/model changes remain on this UI thread.
   if (!update_checker_->Poll() ||
@@ -7684,6 +7748,9 @@ void GuiApplication::Cleanup() {
   ui_.reset();
   if (update_checker_) {
     update_checker_->Stop();
+  }
+  if (github_updater_) {
+    github_updater_.reset();
   }
 #if CROSSDESK_HAS_UPDATER
   updater_.reset();

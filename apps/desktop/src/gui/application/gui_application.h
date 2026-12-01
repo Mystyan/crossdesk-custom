@@ -25,6 +25,7 @@
 namespace crossdesk {
 
 class UpdateChecker;
+class UpdateInstaller;
 namespace updater { class Controller; }
 
 // Slint application shell. GuiRuntime remains the owner of transport, media,
@@ -165,6 +166,7 @@ private:
 
   std::unique_ptr<SlintUi> ui_;
   std::unique_ptr<UpdateChecker> update_checker_;
+  std::unique_ptr<UpdateInstaller> github_updater_;
 #if CROSSDESK_HAS_UPDATER
   std::unique_ptr<updater::Controller> updater_;
 #endif
