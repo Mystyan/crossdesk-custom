@@ -19,7 +19,6 @@
 </div>
 
 
- HEAD
 
 ## 项目简介
 
@@ -325,7 +324,6 @@ PC 端可控制和被控制，复用桌面界面与桌面墙；手机和平板�
 
 遇到问题时，可在桌面端主菜单打开 **反馈与建议**，导出诊断日志，并 [提交问题](https://github.com/kunkundi/crossdesk/issues)。请附上两端系统、客户端版本、连接方式、报错及复现步骤；分享前检查日志和截图中的私人信息。详见 [反馈与诊断日志](docs/USER_GUIDE.md#feedback)。
 
- HEAD
 ## 致谢与许可
 
 感谢 [HelloGitHub](https://hellogithub.com/)、[阮一峰的科技爱好者周刊](https://github.com/ruanyf/weekly) 与 [LinuxDo](https://linux.do) 社区的推荐、交流与支持。

@@ -19,7 +19,6 @@
 </div>
 
 
- HEAD
 
 ## Overview
 
@@ -326,7 +325,6 @@ Host your own signaling and TURN services, then enable them under **Settings →
 
 Open **Feedback & suggestions** from the desktop main menu to export diagnostic logs and [report an issue](https://github.com/kunkundi/crossdesk/issues). Include both operating systems, client versions, connection mode, error message, and reproduction steps. Review logs and screenshots for private information before sharing. See [feedback and diagnostic logs](docs/USER_GUIDE_EN.md#feedback).
 
- HEAD
 ## Acknowledgements and license
 
 Thanks to [HelloGitHub](https://hellogithub.com/), [Ruanyf Weekly](https://github.com/ruanyf/weekly), and the [LinuxDo](https://linux.do) community for featuring CrossDesk and contributing feedback.
