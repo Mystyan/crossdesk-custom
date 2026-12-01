@@ -40,7 +40,10 @@ def resolve_version(version_name, version_code, tag="", patch="0", today=None):
     artifact_version = f"v{version_name}{suffix}-{build_date}"
     if tag.startswith("android-v") and tag.removeprefix("android-") != artifact_version:
         raise ValueError(f"Android source tag does not match the artifact version: {tag} vs {artifact_version}")
-    return {"ANDROID_VERSION_NAME": version_name, "ANDROID_VERSION_CODE": str(int(version_code)),
+    # The installed versionName must carry the patch: the in-app update check
+    # compares it with the patch published in version.json, so a bare X.Y.Z
+    # always looks older than X.Y.Z-<patch>.
+    return {"ANDROID_VERSION_NAME": f"{version_name}{suffix}", "ANDROID_VERSION_CODE": str(int(version_code)),
             "ANDROID_ARTIFACT_VERSION": artifact_version}
 
 
