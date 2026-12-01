@@ -334,7 +334,7 @@ PC 端可控制和被控制，复用桌面界面与桌面墙；手机和平板�
 
 ## 致谢与许可
 
-本项目基于 [CrossDesk](https://github.com/kunkundi/crossdesk)（作者 JUNKUN DI）与 [MiniRTC](https://github.com/kunkundi/minirtc)，感谢上游作者及社区的工作。
+本项目基于 [CrossDesk](https://github.com/kunkundi/crossdesk)（作者 JUNKUN DI）与 [MiniRTC](https://github.com/kunkundi/minirtc)，感谢上游作者及社区的工作。定制维护：[Mystyan](https://github.com/Mystyan)。
 
 Copyright (c) 2026 JUNKUN DI.
 

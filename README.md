@@ -335,7 +335,7 @@ Open **Feedback & suggestions** from the desktop main menu to export diagnostic 
 
 ## Acknowledgements and license
 
-This project is based on [CrossDesk](https://github.com/kunkundi/crossdesk) by JUNKUN DI and [MiniRTC](https://github.com/kunkundi/minirtc). Thanks to the upstream authors and community.
+This project is based on [CrossDesk](https://github.com/kunkundi/crossdesk) by JUNKUN DI and [MiniRTC](https://github.com/kunkundi/minirtc). Thanks to the upstream authors and community. Customized and maintained by [Mystyan](https://github.com/Mystyan).
 
 Copyright (c) 2026 JUNKUN DI.
 
