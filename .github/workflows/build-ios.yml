@@ -140,7 +140,8 @@ jobs:
               -destination 'generic/platform=iOS' \
               -showBuildSettings CODE_SIGNING_ALLOWED=NO | \
               awk '$1 == "MARKETING_VERSION" && $2 == "=" { print $3 }')"
-            VERSION_NUM="v${IOS_VERSION_BASE}-${VERSION_NUM##*-}"
+            # Keep any hotfix/date suffix already resolved by the branch build.
+            VERSION_NUM="v${IOS_VERSION_BASE}-${VERSION_NUM#v${IOS_VERSION_BASE}-}"
           fi
           if [[ ! "${IOS_VERSION_BASE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Invalid iOS marketing version: ${IOS_VERSION_BASE}" >&2
