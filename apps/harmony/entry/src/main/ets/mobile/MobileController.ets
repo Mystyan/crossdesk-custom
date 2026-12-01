@@ -496,7 +496,12 @@ export class MobileController {
     this.checkingLocal = true; const request = ++this.versionRequest; this.localVersionRequest = request;
     const epoch = this.uiEpoch; if (manual) this.state.updateStatus = tr("正在检查…");
     const body = await this.platform.version();
-    if (request !== this.localVersionRequest || epoch !== this.uiEpoch || !this.foreground || !this.state.consent) return;
+    if (request !== this.localVersionRequest || epoch !== this.uiEpoch || !this.foreground || !this.state.consent) {
+      // Leaving the page or revoking consent abandons this result; release the
+      // in-flight flag unless a newer check (after a resume) already owns it.
+      if (request === this.localVersionRequest) this.checkingLocal = false;
+      return;
+    }
     this.checkingLocal = false;
     if (body) this.send({ op: 'version', body: body, local: true, version: this.state.version, request: request });
     else if (manual) this.state.updateStatus = tr("检查失败，请稍后重试");

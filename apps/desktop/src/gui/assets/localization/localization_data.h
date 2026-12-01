@@ -295,6 +295,8 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"桌面", {"桌面", "Desktop", "Рабочий стол", "桌面", "デスクトップ", "데스크탑", "Desktop", "Bureau", "Escritorio", "Área de Trabalho", "Masaüstü", "שולחן עבודה"}},
   {"桌面墙", {"桌面墙", "DeskHub", "DeskHub", "桌面牆", "DeskHub", "DeskHub", "DeskHub", "DeskHub", "DeskHub", "DeskHub", "DeskHub", "DeskHub"}},
   {"检查失败，请稍后重试", {"检查失败，请稍后重试", "Check failed. Please try again later.", "Не удалось проверить обновления. Повторите позже.", "檢查失敗，請稍後重試", "チェックに失敗しました。後でもう一度試してください。", "확인에 실패했습니다. 나중에 다시 시도해 주세요.", "Prüfung fehlgeschlagen. Bitte versuchen Sie es später noch einmal.", "La vérification a échoué. Veuillez réessayer plus tard.", "La verificación falló. Inténtelo de nuevo más tarde.", "Falha na verificação. Por favor, tente novamente mais tarde.", "Denetleme başarısız oldu. Daha sonra tekrar deneyin", "הבדיקה נכשלה. נסו שוב מאוחר יותר."}},
+  {"查看", {"查看", "View", "Просмотр", "檢視", "表示", "보기", "Ansehen", "Afficher", "Ver", "Ver", "Görüntüle", "הצג"}},
+  {"下载", {"下载", "Download", "Скачать", "下載", "ダウンロード", "다운로드", "Herunterladen", "Télécharger", "Descargar", "Baixar", "İndir", "הורדה"}},
   {"检查更新", {"检查更新", "Check for updates", "Проверить обновления", "檢查更新", "アップデートを確認する", "업데이트 확인", "Suchen Sie nach Updates", "Rechercher des mises à jour", "Buscar actualizaciones", "Verifique se há atualizações", "Güncellemeleri denetle", "בדיקת עדכונים"}},
   {"检测到当前桌面会话使用 Wayland。", {"检测到当前桌面会话使用 Wayland。", "The current desktop session uses Wayland.", "Текущий сеанс рабочего стола использует Wayland.", "檢測到當前桌面會話使用 Wayland。", "現在のデスクトップ セッションは Wayland を使用しています。", "현재 데스크톱 세션은 Wayland를 사용합니다.", "Die aktuelle Desktop-Sitzung verwendet Wayland.", "La session de bureau actuelle utilise Wayland.", "La sesión de escritorio actual utiliza Wayland.", "A sessão atual da área de trabalho usa Wayland.", "Geçerli masaüstü oturumu Wayland kullanıyor.", "סביבת שולחן העבודה הנוכחית פועלת ב-Wayland."}},
   {"正在传输", {"正在传输", "Sending", "Передача", "正在傳輸", "送信", "보내는 중", "Senden", "Envoi", "Envío", "Envio", "Aktarılıyor", "בשליחה"}},
@@ -816,11 +818,13 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"new_version", "新版本"},
   {"new_version_available", "新版本可用"},
   {"check_for_updates", "检查更新"},
+  {"view", "查看"},
   {"checking_for_updates", "正在检查更新…"},
   {"up_to_date", "已是最新版本"},
   {"update_check_failed", "检查失败，请稍后重试"},
   {"release_notes", "更新内容"},
   {"view_release_notes", "更新日志"},
+  {"download_action", "下载"},
   {"version", "版本"},
   {"release_date", "发布日期: "},
   {"access_website", "访问官网: "},
@@ -1376,11 +1380,13 @@ inline constexpr const char* kSlintLiterals[] = {
   X(new_version) \
   X(new_version_available) \
   X(check_for_updates) \
+  X(view) \
   X(checking_for_updates) \
   X(up_to_date) \
   X(update_check_failed) \
   X(release_notes) \
   X(view_release_notes) \
+  X(download_action) \
   X(version) \
   X(release_date) \
   X(access_website) \

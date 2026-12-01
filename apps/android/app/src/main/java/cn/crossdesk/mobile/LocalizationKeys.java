@@ -178,6 +178,10 @@ final class LocalizationKeys {
         IDS.put("构建配方与项目补丁", R.string.text_837ab2d0b2f4cb98);
         IDS.put("查看源码", R.string.text_921c3b62f1f7d6f4);
         IDS.put("检查失败，请稍后重试", R.string.text_fdd1059f10c4b979);
+        IDS.put("查看", R.string.text_db8db0530432bd15);
+        IDS.put("下载", R.string.text_4673a23061656125);
+        IDS.put("更新内容", R.string.text_6c89d3260903e5f9);
+        IDS.put("发布日期: ", R.string.text_8c88b68893e51882);
         IDS.put("检查更新", R.string.text_7f68ebad19ba6bcd);
         IDS.put("正在关闭隐私屏…", R.string.text_4f4d1e704e38c161);
         IDS.put("正在建立安全连接…", R.string.text_2a05f6fbd3f4436e);

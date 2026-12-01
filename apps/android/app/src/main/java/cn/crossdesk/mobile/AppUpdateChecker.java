@@ -1,6 +1,8 @@
 package cn.crossdesk.mobile;
 
+import java.nio.charset.StandardCharsets;
 import java.util.function.BiFunction;
+import org.json.JSONObject;
 
 /** Main-thread local-app checks triggered by visits, session endings and manual requests. */
 final class AppUpdateChecker {
@@ -14,6 +16,10 @@ final class AppUpdateChecker {
     private long generation;
     Status status = Status.IDLE;
     String availableVersion = "";
+    String releaseName = "";
+    String releaseNotes = "";
+    String releaseDate = "";
+    String downloadUrl = "";
 
     AppUpdateChecker(String currentVersion, Runnable changed) {
         this(currentVersion, RemoteVersionCheck.ReleaseRequest::start,
@@ -55,9 +61,27 @@ final class AppUpdateChecker {
                 status = Status.FAILED;
             } else {
                 availableVersion = result;
+                readDetails(result.isEmpty() ? null : data);
                 status = updateAvailable() ? Status.AVAILABLE : Status.UP_TO_DATE;
             }
             changed.run();
         });
+    }
+
+    /** Keeps display metadata for the details dialog; the native comparison stays authoritative. */
+    private void readDetails(byte[] data) {
+        releaseName = releaseNotes = releaseDate = downloadUrl = "";
+        if (data == null) return;
+        try {
+            JSONObject manifest = new JSONObject(new String(data, StandardCharsets.UTF_8));
+            releaseName = manifest.optString("releaseName", "");
+            releaseNotes = manifest.optString("releaseNotes", "");
+            releaseDate = manifest.optString("releaseDate", "");
+            JSONObject downloads = manifest.optJSONObject("downloads");
+            JSONObject android = downloads == null ? null : downloads.optJSONObject("android-arm64");
+            if (android != null) downloadUrl = android.optString("url", "");
+        } catch (org.json.JSONException ignored) {
+            // Details are optional; the version label from the native check still drives the UI.
+        }
     }
 }

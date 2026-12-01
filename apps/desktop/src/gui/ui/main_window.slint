@@ -141,8 +141,9 @@ export global UiStrings {
     in-out property <string> update-check-failed: "Check failed. Please try again later.";
     in-out property <string> release-notes: "Release notes";
     in-out property <string> view-release-notes: "Release notes";
-    in-out property <string> later: "Later";
+    in-out property <string> view: "View";
     in-out property <string> download: "Download";
+    in-out property <string> download-action: "Download";
     in-out property <string> install-update: "Install update";
     in-out property <string> retry-update: "Retry update";
     in-out property <string> install-update-confirm;
@@ -738,8 +739,6 @@ export component MainWindow inherits Window {
         if root.update-install-busy { root.update-confirm-open = false; }
     }
     in property <string> update-install-status: "";
-    private property <string> update-action-text: !root.update-install-available ? UiStrings.download
-        : root.update-install-failed && !root.update-install-busy ? UiStrings.retry-update : UiStrings.install-update;
     in property <UpdateCheckStatus> update-check-status: idle;
     private property <string> update-status-text:
         root.update-check-status == UpdateCheckStatus.checking ? UiStrings.checking-for-updates :
@@ -3793,17 +3792,16 @@ export component MainWindow inherits Window {
                 }
                 HorizontalLayout {
                     alignment: end; spacing: 8px;
-                    if root.update-available: WorkbenchButton {
-                        width: max(80px, about-update-button-metrics.preferred-width + 24px);
-                        height: 32px;
+                    // Once an update is known, "Check for updates" becomes "View":
+                    // the details dialog owns the download action.
+                    if root.update-available: SettingsButton {
+                        width: max(116px, view-button-metrics.preferred-width + 24px);
                         primary: true;
-                        text-size: 12px;
-                        text: root.update-action-text;
-                        enabled: !root.update-install-busy;
-                        clicked => { root.open-download(); root.about-open = false; root.update-open = true; }
-                        about-update-button-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
+                        text: UiStrings.view;
+                        clicked => { root.about-open = false; root.update-open = true; }
+                        view-button-metrics := Text { visible: false; text: UiStrings.view; font-size: 12px; }
                     }
-                    SettingsButton {
+                    if !root.update-available: SettingsButton {
                         width: max(116px, check-button-metrics.preferred-width + 24px);
                         text: UiStrings.check-for-updates;
                         enabled: root.update-check-status != UpdateCheckStatus.checking;
@@ -3867,6 +3865,17 @@ export component MainWindow inherits Window {
                             }
                             website-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-website(); } }
                         }
+                    }
+                    if root.release-name != "": Text {
+                        text: root.release-name;
+                        color: WorkbenchStyle.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    if root.release-date != "": Text {
+                        text: UiStrings.release-date-label + root.release-date;
+                        color: WorkbenchStyle.muted;
+                        font-size: 12px;
                     }
                 }
 
@@ -3937,10 +3946,11 @@ export component MainWindow inherits Window {
                         alignment: end;
                         spacing: 8px;
                         WorkbenchButton {
-                            width: 88px;
+                            width: max(88px, cancel-update-metrics.preferred-width + 24px);
                             height: 34px;
-                            text: UiStrings.later;
+                            text: UiStrings.cancel;
                             clicked => { root.cancel-update(); root.update-open = false; }
+                            cancel-update-metrics := Text { visible: false; text: UiStrings.cancel; font-size: 12px; }
                         }
                         if root.update-install-failed && root.update-install-available: WorkbenchButton {
                             width: max(110px, manual-download-metrics.preferred-width + 24px);
@@ -3951,13 +3961,13 @@ export component MainWindow inherits Window {
                             manual-download-metrics := Text { visible: false; text: UiStrings.download; font-size: 12px; }
                         }
                         WorkbenchButton {
-                            width: max(110px, update-action-metrics.preferred-width + 24px);
+                            width: max(110px, download-action-metrics.preferred-width + 24px);
                             height: 34px;
                             primary: true;
                             enabled: !root.update-install-busy;
-                            text: root.update-action-text;
+                            text: UiStrings.download-action;
                             clicked => { root.open-download(); }
-                            update-action-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
+                            download-action-metrics := Text { visible: false; text: UiStrings.download-action; font-size: 12px; }
                         }
                     }
                 }

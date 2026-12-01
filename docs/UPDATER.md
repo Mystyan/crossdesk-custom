@@ -16,7 +16,7 @@ https://github.com/Mystyan/crossdesk-custom/releases/latest/download/version.jso
 
 ## 桌面端安装流程
 
-1. 发现新版本后打开更新说明，点击 **安装更新** 并确认。
+1. 手动检查或自动发现新版本后，关于页的 **检查更新** 按钮会变为 **查看**；点击后打开更新说明，再点击 **下载** 并确认。
 2. 程序在后台下载对应平台的安装包，更新对话框显示进度。
 3. 下载完成后校验文件大小和 SHA-256；校验失败不会启动安装程序。
 4. 校验通过后启动系统安装程序，CrossDesk 随即退出。
@@ -42,7 +42,7 @@ Windows 安装程序会关闭仍在运行的 CrossDesk；macOS 使用系统 Inst
 | Windows 便携版 | 手动下载新的 portable zip |
 | macOS | 应用内下载 PKG 并打开系统 Installer；当前为 ad-hoc 签名、未公证 |
 | Linux | 应用内下载 DEB 并调用 `xdg-open` 打开系统软件包安装器 |
-| Android | 设置页显示新版本并跳转 Release；APK 使用固定项目密钥签名 |
+| Android | 关于页按钮从 **检查更新** 变为 **查看**，弹窗展示版本、发布日期和更新内容，点击 **下载** 打开 APK 资产地址；APK 使用固定项目密钥签名 |
 | iOS | 本地更新检查仍指向 App Store；本定制版只能从 Release 下载后自行签名安装 |
 | 鸿蒙 | 显示新版本并跳转 Release；需要自行构建并签名 HAP |
 

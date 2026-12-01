@@ -193,7 +193,9 @@ inline int ApplyMainWindowStrings(
       Text(localization::update_check_failed[language]));
   strings.set_release_notes(Text(localization::release_notes[language]));
   strings.set_view_release_notes(Text(localization::view_release_notes[language]));
+  strings.set_view(Text(localization::view[language]));
   strings.set_download(Text(localization::manual_download[language]));
+  strings.set_download_action(Text(localization::download_action[language]));
   strings.set_install_update(Text(localization::install_update[language]));
   strings.set_retry_update(Text(localization::retry_update[language]));
   strings.set_install_update_confirm(
@@ -253,7 +255,6 @@ inline int ApplyMainWindowStrings(
       Text(localization::self_hosted_server_settings[language]));
   strings.set_access_website(Text(localization::access_website[language]));
   strings.set_release_date_label(Text(localization::release_date[language]));
-  strings.set_later(Text(localization::cancel[language]));
   return language;
 }
 

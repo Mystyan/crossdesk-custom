@@ -172,6 +172,10 @@
     <string name="text_837ab2d0b2f4cb98" formatted="false">"Crie receitas e patches de projeto"</string>
     <string name="text_921c3b62f1f7d6f4" formatted="false">"Ver código-fonte"</string>
     <string name="text_fdd1059f10c4b979" formatted="false">"Falha na verificação. Por favor, tente novamente mais tarde."</string>
+    <string name="text_db8db0530432bd15" formatted="false">"Ver"</string>
+    <string name="text_4673a23061656125" formatted="false">"Baixar"</string>
+    <string name="text_6c89d3260903e5f9" formatted="false">"Notas de versão"</string>
+    <string name="text_8c88b68893e51882" formatted="false">"Data de lançamento: "</string>
     <string name="text_7f68ebad19ba6bcd" formatted="false">"Verifique se há atualizações"</string>
     <string name="text_4f4d1e704e38c161" formatted="false">"Fechando a tela de privacidade…"</string>
     <string name="text_2a05f6fbd3f4436e" formatted="false">"Estabelecendo conexão segura…"</string>
