@@ -8,14 +8,22 @@ on:
         required: true
         type: string
       tag:
-        description: "Draft release tag, e.g. build-20261130."
+        description: "Release tag, e.g. custom-v1.7.8-2-20261201."
         required: true
         type: string
       title:
-        description: "Draft release title."
+        description: "Release title."
         required: false
         type: string
         default: ""
+      publish:
+        description: "Publish immediately instead of leaving a draft."
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches:
+      - "release/**"
 
 permissions:
   contents: write
@@ -23,60 +31,92 @@ permissions:
 
 jobs:
   publish:
-    name: Publish artifacts to draft release
+    name: Assemble and publish release
     runs-on: ubuntu-24.04
+    concurrency:
+      group: publish-custom-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Download artifacts from runs
+      - uses: actions/checkout@v5
+
+      - name: Resolve release request
+        id: request
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_IDS: ${{ inputs.run_ids }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RUN_IDS: ${{ inputs.run_ids }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
-          mkdir -p staging
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            tag="${INPUT_TAG}"
+            title="${INPUT_TITLE:-${tag}}"
+            run_ids="${INPUT_RUN_IDS}"
+            publish="${INPUT_PUBLISH:-false}"
+            printf 'CrossDesk custom build assembled from Actions artifacts.\n' > notes.md
+          else
+            tag="$(jq -r '.tag' release-request.json)"
+            title="$(jq -r '.title' release-request.json)"
+            run_ids="$(jq -r '.run_ids | join(" ")' release-request.json)"
+            publish="$(jq -r '.publish // true' release-request.json)"
+            jq -r '.notes // ""' release-request.json > notes.md
+          fi
+          {
+            echo "tag=${tag}"
+            echo "title=${title}"
+            echo "run_ids=${run_ids}"
+            echo "publish=${publish}"
+          } >> "${GITHUB_OUTPUT}"
+          jq -n --arg tag "${tag}" --arg name "${title}" --rawfile body notes.md \
+            --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{tagName:$tag,name:$name,body:$body,publishedAt:$published,isDraft:false,isPrerelease:false}' \
+            > release.json
+
+      - name: Download build artifacts
+        env:
+          RUN_IDS: ${{ steps.request.outputs.run_ids }}
+        run: |
+          set -euo pipefail
+          mkdir -p staging release
           for id in ${RUN_IDS}; do
-            echo "Downloading artifacts from run ${id}"
-            gh run download "${id}" -R "${GITHUB_REPOSITORY}" -D "staging/run-${id}"
+            echo "Downloading run ${id}"
+            gh run download "${id}" --repo "${GITHUB_REPOSITORY}" -D "staging/run-${id}"
           done
           find staging -type f -printf '%P  %s bytes\n' | sort
 
-      - name: Create or update draft release
+      - name: Stage release assets and generate metadata
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
-          TITLE: ${{ inputs.title }}
+          TAG: ${{ steps.request.outputs.tag }}
         run: |
           set -euo pipefail
-          if ! gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release create "${TAG}" -R "${GITHUB_REPOSITORY}" --draft \
-              --title "${TITLE:-${TAG}}" \
-              --notes "CrossDesk custom builds (self-hosted server, sponsor content removed)."
+          python3 .github/scripts/stage_release.py \
+            --staging staging --output release --repo-root . \
+            --tag "${TAG}" --release-json release.json \
+            --repository "${GITHUB_REPOSITORY}"
+          python3 -m json.tool release/version.json >/dev/null
+          ls -lh release/
+
+      - name: Upload and publish
+        env:
+          TAG: ${{ steps.request.outputs.tag }}
+          TITLE: ${{ steps.request.outputs.title }}
+          PUBLISH: ${{ steps.request.outputs.publish }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --title "${TITLE}" --notes-file notes.md
+          else
+            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft \
+              --title "${TITLE}" --notes-file notes.md
           fi
-          RELEASE_ID="$(gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" --json databaseId --jq .databaseId)"
-          EXISTING="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" --paginate --jq '.[].name')"
-          SEEN="${EXISTING}"
-          # Upload one asset at a time through the REST endpoint. The gh
-          # --clobber flow races with asset deletion and returns HTTP 404.
-          # Platform artifacts share file basenames, so dedupe by name.
-          while IFS= read -r -d '' FILE; do
-            NAME="$(basename "${FILE}")"
-            case "${NAME}" in
-              *-debug-*) echo "skip debug build ${NAME}"; continue ;;
-            esac
-            if grep -qxF "${NAME}" <<<"${SEEN}"; then
-              echo "skip existing ${NAME}"
-              continue
-            fi
-            echo "uploading ${NAME} ($(stat -c%s "${FILE}") bytes)"
-            if gh api --method POST \
-              -H "Content-Type: application/octet-stream" \
-              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${NAME}" \
-              --input "${FILE}" >/dev/null 2>/tmp/upload.err; then
-              SEEN="${SEEN}"$'\n'"${NAME}"
-            elif grep -q "HTTP 422" /tmp/upload.err; then
-              echo "already present (422): ${NAME}"
-              SEEN="${SEEN}"$'\n'"${NAME}"
-            else
-              cat /tmp/upload.err
-              exit 1
-            fi
-          done < <(find staging -type f -print0)
+          gh release upload "${TAG}" release/* --repo "${GITHUB_REPOSITORY}" --clobber
+          if [[ "${PUBLISH}" == "true" ]]; then
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false
+          fi
+          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
+            --jq '.assets[] | "\(.name)  \(.size)"'
