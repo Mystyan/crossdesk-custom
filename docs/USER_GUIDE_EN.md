@@ -84,7 +84,7 @@ The UDP range includes both endpoints. Publish each UDP port under the same numb
 ### Connect from a browser
 
 1. Keep CrossDesk running and connected to the server on the host computer.
-2. Open the [Web Client](https://web.crossdesk.cn/), enter the **Remote Device ID** and **Password**, and click **Connect**.
+2. For browser access, open your self-hosted web client, enter the **Remote Device ID** and **Password**, and click **Connect**.
 3. Use the page's display, mouse-mode, and keyboard controls during the session. Phone and tablet browsers can also connect.
 
 For self-hosting, connect both sides to the same service. Browser deployment is documented in [CrossDesk Web Client](https://github.com/kunkundi/crossdesk-web-client).
@@ -206,7 +206,7 @@ Open **☰ → Settings** in the top-right corner, choose **General / DeskHub**,
 | Save remote screen previews | On by default. When disabled, the thumbnail area shows the remote device’s platform and existing previews are cleared; connection records and passwords are preserved |
 | Privacy screen on connect | Off by default. Enable it to turn on the privacy screen when a controller connects. The controller can also toggle it from the session toolbar. |
 | Lock screen on disconnect | Off by default. When enabled, CrossDesk requests a desktop lock after the last controller disconnects, on desktops that support locking. |
-| Self-Hosted Config | Click Edit to set the server address and signaling port, then enable the switch on the right |
+| Self-Hosted Config | Uses `crossdesk.mystyan.com:19090` by default; click Edit to change to another self-hosted server |
 | Auto Start | Installed Windows Release builds use the same ID and password before and after sign-in, with the GUI attaching to the background service after login. Unavailable in portable and Debug Windows builds. With Auto Start enabled, CrossDesk starts in the system tray at desktop login. Open the main window from the tray. |
 | Enable Daemon | On Windows / macOS / Linux desktops, saving immediately enables or disables restart after an abnormal exit. Normal exit or logoff does not relaunch the app; headless console mode does not use the built-in daemon |
 | File Save Path | Choose where received files are saved |
@@ -315,7 +315,7 @@ In mouse mode, pinch to zoom the local view and use two fingers to pan it. After
 
 ## Native Android controller
 
-The Android client supports Android 8.0+ arm64 phones and tablets. Install the signed APK from the [website](https://www.crossdesk.cn/) or [GitHub Releases](https://github.com/kunkundi/crossdesk/releases). See the [Android build guide](../apps/android/README.md) (Chinese) to build it yourself.
+The Android client supports Android 8.0+ arm64 phones and tablets. Install the signed APK from [GitHub Releases](https://github.com/Mystyan/crossdesk-custom/releases). See the [Android build guide](../apps/android/README.md) (Chinese) to build it yourself.
 
 1. Run CrossDesk on the computer. Enter its device ID on the phone, connect, and enter its password.
 2. Choose relative mouse (trackpad) or absolute positioning in Settings. Use long-press for right-click, two fingers to scroll, and pinch to zoom. External keyboards and mice are supported.
@@ -423,7 +423,7 @@ If **Remote Windows service unavailable** appears, check installation and servic
 
 ## Self-hosting
 
-Host your own signaling and TURN services, then enter their connection details under **☰ → Settings → General → Self-Hosted Config**. Enable the same server configuration on both the controller and host.
+Host your own signaling and TURN services, then enter their connection details under **☰ → Settings → General → Self-Hosted Config**. This custom build uses `crossdesk.mystyan.com:19090` by default and keeps only self-hosted identities; the controller and host must use the same configuration.
 
 - [Self-hosting guide](SELF_HOSTING_EN.md): current Compose deployment, client settings, certificate trust, and troubleshooting.
 - [CrossDesk Server](https://github.com/kunkundi/crossdesk-server): server source and release configuration.

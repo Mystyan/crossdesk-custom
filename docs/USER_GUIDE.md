@@ -84,7 +84,7 @@ UDP 范围包含两个端点，容器内外的 UDP 端口号须一一相同。�
 ### 从浏览器连接
 
 1. 保持被控电脑上的 CrossDesk 运行，并确认已连接服务器。
-2. 打开 [Web 客户端](https://web.crossdesk.cn/)，输入 **远程设备 ID** 和 **密码**，点击“连接”。
+2. 如需浏览器控制，打开自行部署的上游 Web 客户端，输入 **远程设备 ID** 和 **密码**，点击“连接”。
 3. 连接后使用页面提供的显示器、鼠标模式和键盘控件操作远端；手机和平板也可通过浏览器访问。
 
 如果使用自建服务器，需要让控制端与被控端接入同一服务；Web 部署配置见 [CrossDesk Web Client](https://github.com/kunkundi/crossdesk-web-client)。
@@ -206,7 +206,7 @@ H.265 在 Windows 上可使用 Media Foundation 或启用 CUDA 的 NVIDIA 编解
 | 保存远程画面预览 | 默认开启，保存远程画面预览；关闭后缩略图区域显示被控端平台，并清除已有预览，保留连接记录和密码 |
 | 被连接时开启隐私屏 | 默认关闭。开启后，本机被远程连接时会自动启用隐私屏。会话中也可从控制端工具栏切换 |
 | 连接断开后锁屏 | 默认关闭。开启后，最后一个控制端断开连接时会请求锁定本机，需要桌面支持锁屏 |
-| 自托管配置 | 点击“编辑”填写服务器地址和信令服务端口，使用右侧开关启用 |
+| 自托管配置 | 默认使用 `crossdesk.mystyan.com:19090`；点击“编辑”可改为其他自建服务器 |
 | 开机自启 | Windows 安装版 Release：使用现有 ID、密码在登录前提供远控；用户登录后 GUI 自动启动并接入后台服务，恢复完整功能。Windows 便携版和 Debug 不支持此开关。开启后，登录桌面时 CrossDesk 自动启动到系统托盘，可从托盘打开主窗口。 |
 | 启用守护进程 | Windows / macOS / Linux 桌面模式保存后立即启用或停用异常退出后的自动重启，无需重启程序；正常退出或注销不会重新拉起，无头控制台模式不启用内置守护 |
 | 文件保存路径 | 选择接收文件的目录 |
@@ -319,7 +319,7 @@ iPhone 和 iPad 客户端用于控制远程电脑，当前不能把手机或平�
 
 ## 原生 Android 控制端
 
-Android 客户端支持 Android 8.0+ 的 arm64 手机和平板，可从 [官网](https://www.crossdesk.cn/) 或 [GitHub Releases](https://github.com/kunkundi/crossdesk/releases) 下载已签名 APK 安装。自行构建见 [Android 使用与构建说明](../apps/android/README.md)。
+Android 客户端支持 Android 8.0+ 的 arm64 手机和平板，可从 [GitHub Releases](https://github.com/Mystyan/crossdesk-custom/releases) 下载已签名 APK 安装。自行构建见 [Android 使用与构建说明](../apps/android/README.md)。
 
 1. 在电脑上运行 CrossDesk，在手机首页输入电脑端的设备 ID，连接后填写密码。
 2. 在设置中选择相对鼠标（触控板）或绝对位置模式。支持长按右键、双指滚动、捏合缩放，以及外接键盘和鼠标。
@@ -431,7 +431,7 @@ foreach ($serviceAction in '--service-stop', '--service-install', '--service-sta
 
 ## 自托管服务器
 
-可自行部署信令服务与 TURN 中继，并在桌面客户端 **☰ → 设置 → 常规 → 自托管配置** 中填写连接信息。控制端与被控端都需要启用同一套配置。
+可自行部署信令服务与 TURN 中继，并在桌面客户端 **☰ → 设置 → 常规 → 自托管配置** 中填写连接信息。本定制版默认使用 `crossdesk.mystyan.com:19090`，只保留自托管身份；控制端与被控端需要使用同一套配置。
 
 - [自托管指南](SELF_HOSTING.md)：当前 Compose 部署入口、客户端设置、证书信任与排查。
 - [CrossDesk Server](https://github.com/kunkundi/crossdesk-server)：服务端源码与发布配置。

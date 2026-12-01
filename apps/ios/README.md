@@ -81,7 +81,7 @@ Clone the repository with its submodules. Run these commands from the parent
 directory where you want to place the checkout:
 
 ```sh
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 ```
 
@@ -89,7 +89,7 @@ For an existing checkout, run `git submodule update --init --recursive` from
 the repository root. All remaining commands below use that root directory.
 For a released app, select the tag shown in **Settings → About and open-source
 licenses** when cloning: `git clone --branch <source-tag> --recurse-submodules
-https://github.com/kunkundi/crossdesk.git`. Combined releases share the desktop
+https://github.com/Mystyan/crossdesk-custom.git`. Combined releases share the desktop
 tag's numeric version. Use the source tag or commit recorded in the app to
 identify its exact source.
 
@@ -238,26 +238,21 @@ git tag ios-v1.7.6-20261112
 git push origin ios-v1.7.6-20261112
 ```
 
-The tag starts only the iOS build and publishes its unsigned ZIP to a dedicated
-GitHub Release and the existing download server. The tag version must match the
+The tag starts only the iOS build and uploads its unsigned ZIP as an Actions
+artifact and a dedicated GitHub Release. This custom fork publishes combined
+releases through `publish-build.yml` instead. The tag version must match the
 iOS target, and its date must be valid. To retry a release, run `Release Mobile`
 manually and enter the existing tag in `source_tag`; it builds that tag's source
 even when the workflow is dispatched from a different branch. Source metadata
 records the iOS tag and exact application/MiniRTC commits.
 
-Mobile releases keep the desktop `latest` tag and GitHub's latest release
-selection unchanged. After uploading the ZIP, the workflow merges its server
-URL, version and release date into `downloads.ios-arm64` in the shared
-`https://version.crossdesk.cn/version.json`.
-This entry describes the unsigned download artifact; the iOS app checks the
-App Store listing for its own updates instead.
-Top-level desktop version information and other platforms' entries are retained.
-Uploads preserve other platforms' files and use the existing `SERVER_HOST`,
-`SERVER_USER` and `SERVER_KEY` repository secrets. Regular desktop version tags
-still publish all platforms and update their download entries through
-`Build and Release`. All publishing jobs share one queue when updating the manifest.
-To upload an existing release and refresh its download metadata without rebuilding,
-run `Update version.json from Release` with its existing `source_tag`.
+This custom repository uses `publish-build.yml` to assemble combined releases.
+The iOS ZIP is renamed to `CrossDesk-v<version>-ios-arm64-unsigned.zip` and
+listed in `downloads.ios-arm64` inside the release's `version.json`. The iOS app
+itself still checks the App Store for its own updates, so an unsigned custom
+build must be reinstalled manually; the manifest entry only describes the
+download artifact for the shared release metadata. No server upload secrets are
+used by this repository.
 
 No Apple signing secrets are needed. Sign the app yourself before installing
 it on a device. Push any referenced MiniRTC commit before the parent repository

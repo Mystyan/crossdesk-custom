@@ -15,7 +15,7 @@ CLI、MCP 包 `@chunkdash/crossdesk-mcp` 和内置 DSH 插件共用版本，当�
 先克隆包含子模块的源码，在仓库根目录构建原生程序（已有工作区可保留原有桌面构建选项）：
 
 ```sh
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 ```
 
@@ -93,7 +93,7 @@ DSH 源码位于 `integrations/deepseek-harness/src/`：`plugin.js` 管理原生
 
 ## 通用包与原生依赖
 
-平台包下载与安装见 [安装指南](README.md#install-package)。如果使用不内含原生程序的通用包，例如 `chunkdash-crossdesk-mcp-0.2.0.tgz`，在固定目录安装。可在 [Build MCP 工作流](https://github.com/kunkundi/crossdesk/actions/workflows/build-mcp.yml) 的成功运行中查找 `mcp-package` 产物；Actions 下载件是外层 ZIP，先解压，再将其中的 `.tgz` 交给 npm；不要把 ZIP 直接交给 npm。没有可用安装包时，使用 [源码构建](#从源码运行)。
+平台包下载与安装见 [安装指南](README.md#install-package)。如果使用不内含原生程序的通用包，例如 `chunkdash-crossdesk-mcp-0.2.0.tgz`，在固定目录安装。可在 [Build MCP 工作流](https://github.com/Mystyan/crossdesk-custom/actions/workflows/build-mcp.yml) 的成功运行中查找 `mcp-package` 产物；Actions 下载件是外层 ZIP，先解压，再将其中的 `.tgz` 交给 npm；不要把 ZIP 直接交给 npm。没有可用安装包时，使用 [源码构建](#从源码运行)。
 
 macOS / Linux：
 
@@ -248,13 +248,13 @@ crossdesk-mcp setup
 {
   "version": 1,
   "panel": "off",
-  "server": "api.crossdesk.cn",
-  "port": 9099,
+  "server": "crossdesk.mystyan.com",
+  "port": 19090,
   "devices": [{
     "alias": "work-pc",
     "device_id": "123456789",
-    "server": "api.crossdesk.cn",
-    "port": 9099,
+    "server": "crossdesk.mystyan.com",
+    "port": 19090,
     "authorization": "control",
     "credential": "environment",
     "environment_variable": "MY_CROSSDESK_PASSWORD"

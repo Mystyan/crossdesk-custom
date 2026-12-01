@@ -1,20 +1,20 @@
 <div align="center">
   <img src="docs/images/crossdesk-banner.svg" width="420" alt="左にアイコン、右に 2 色のワードマークを配した CrossDesk のロゴ" />
   <p>コンピューター、ブラウザ、モバイルデバイス、ターミナルから使える軽量なクロスプラットフォームのリモートデスクトップです。DeskHub で複数のデスクトップをまとめて表示・操作できます。</p>
-  <p><a href="https://www.crossdesk.cn/">Web サイト</a> · <a href="https://github.com/kunkundi/crossdesk/releases">ダウンロード</a> · <a href="#build">ビルドガイド</a> · <a href="https://web.crossdesk.cn/">Web クライアントを開く</a> · <a href="README.md">English</a> · <a href="README_ZH.md">中文</a> · <a href="README_RU.md">Русский</a></p>
+  <p>CrossDesk Custom：公式の公開サービスとスポンサー表示を削除したセルフホスト向けビルドです。既定サーバーは <code>crossdesk.mystyan.com:19090</code>。</p>
+  <p><a href="https://github.com/Mystyan/crossdesk-custom/releases">ダウンロード</a> · <a href="#build">ビルドガイド</a> · <a href="README.md">English</a> · <a href="README_ZH.md">中文</a> · <a href="README_RU.md">Русский</a></p>
 </div>
 
 <div align="center">
 
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20HarmonyOS-blue?style=flat)](#download)
 
-[![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20Web%20%7C%20CLI-2ea44f?style=flat)](#download)
+[![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20CLI-2ea44f?style=flat)](#download)
 
-[![Release](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat)](https://github.com/kunkundi/crossdesk/releases)
-[![npm](https://img.shields.io/npm/v/%40chunkdash%2Fcrossdesk-cli?style=flat)](https://www.npmjs.com/package/@chunkdash/crossdesk-cli)
-[![Build](https://img.shields.io/github/actions/workflow/status/kunkundi/crossdesk/build.yml?style=flat&label=build)](https://github.com/kunkundi/crossdesk/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/Mystyan/crossdesk-custom?style=flat)](https://github.com/Mystyan/crossdesk-custom/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/Mystyan/crossdesk-custom/build.yml?style=flat&label=build)](https://github.com/Mystyan/crossdesk-custom/actions/workflows/build.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/kunkundi/crossdesk?style=flat&label=stars)](https://github.com/kunkundi/crossdesk/stargazers)
+[![Stars](https://img.shields.io/github/stars/Mystyan/crossdesk-custom?style=flat&label=stars)](https://github.com/Mystyan/crossdesk-custom/stargazers)
 
 </div>
 
@@ -44,26 +44,26 @@ CrossDesk は、デスクトップ、ブラウザ、モバイル、ターミナ�
 
 ## ダウンロードと対応プラットフォーム
 
-[Web サイト](https://www.crossdesk.cn/) または [GitHub Releases](https://github.com/kunkundi/crossdesk/releases) から、お使いの OS と CPU アーキテクチャに合ったパッケージを入手するか、[Web クライアント](https://web.crossdesk.cn/) を直接開いてください。
+[GitHub Releases](https://github.com/Mystyan/crossdesk-custom/releases) から、お使いの OS と CPU アーキテクチャに合ったパッケージを入手してください。このカスタムリポジトリは Web クライアントを提供しません。ビルド、更新、署名の詳細は [README_ZH.md](README_ZH.md) または [README.md](README.md) を参照してください。
 
 | プラットフォーム | 対応状況とインストール |
 | --- | --- |
 | Windows | **操作側 + ホスト**。Windows 10 以降、x64。`.exe` インストーラーのほか、ポータブル版にも対応しています |
 | macOS | **操作側 + ホスト**。macOS 14.0 以降。Intel / Apple Silicon 向けの x64 / arm64 `.pkg` |
 | Linux | **操作側 + ホスト**。Ubuntu 20.04 以降、glibc 2.31 がベースライン。amd64 / arm64 `.deb` |
-| iOS / iPadOS | **操作側のみ**。[App Store](https://apps.apple.com/app/id6828859211) からインストールします。OS の要件はストアのページで確認してください。現在のソースは iOS 16.0 以降を対象としており、ローカルでビルドして署名することもできます |
+| iOS / iPadOS | **操作側のみ**。署名されていない zip を Xcode で署名してインストールします。このカスタム版は App Store では配布していません |
 | Android | **操作側のみ**。Android 8.0 以降、arm64。署名済みの APK をインストールするか、ソースからビルドします |
 | HarmonyOS PC（開発中） | **操作側 + ホスト**。API 26、arm64。DevEco で HAP をビルドして署名します。実機での検証は進行中です |
 | HarmonyOS のスマートフォン / タブレット（開発中） | **操作側のみ**。API 20 以降、arm64。DevEco で HAP をビルドして署名します。実機での検証は進行中です |
 | Web | **操作側のみ**。WebRTC に対応したブラウザ。操作側のデバイスにクライアントをインストールする必要はありません |
-| ターミナル CLI（開発中） | **操作側のみ**。配布対象: macOS / Linux（x64、arm64）と Windows（x64）。[npm からインストール](#cli-npm) するか、ソースからビルドします。システム要件と互換性は [CLI ガイド](apps/cli/README.md)（中国語）を参照してください |
+| ターミナル CLI（開発中） | **操作側のみ**。配布対象: macOS / Linux（x64、arm64）と Windows（x64）。[Release からインストール](#cli-npm) するか、ソースからビルドします。システム要件と互換性は [CLI ガイド](apps/cli/README.md)（中国語）を参照してください |
 | MCP（開発中） | **操作側のみ**。Codex または DSH でリモートコンピューターを操作・監視します。DSH ではプラグインパッケージが 1 つ必要で、Codex ではさらに Node.js 22 以降が必要です。[インストールと使い方](apps/mcp/README.md)（中国語）を参照してください |
 
 お使いのオペレーティングシステムとプロセッサーに合ったパッケージを選んでください。開発中の機能の一部は、リリース済みのパッケージでは利用できない場合があります。ダウンロードするバージョンのリリースノートを確認してください。
 
 - **Linux:** 既存のデスクトップで使う場合は `crossdesk-linux-…deb`、別の Xfce デスクトップが必要なサーバーでは `crossdesk-virtual-desktop-xfce-…deb` を使用します。どちらか一方を選んでください。[インストールの詳細](docs/USER_GUIDE_EN.md#installation) と [ヘッドレス運用](docs/HEADLESS_EN.md) を参照してください。
 - **macOS:** 初回起動時に求められたら、画面収録とアクセシビリティの権限を付与してください。これらはデスクトップのキャプチャとリモートからのキーボード/マウス入力に必要です。[権限](docs/USER_GUIDE_EN.md#installation) を参照してください。
-- **iOS:** [App Store](https://apps.apple.com/app/id6828859211) からインストールします。署名されていない GitHub の成果物は引き続き署名が必要です。[iOS ビルドガイド](apps/ios/README.md) を参照してください。HarmonyOS では DevEco で署名したビルドが必要です。[HarmonyOS ガイド](apps/harmony/README.md)（中国語）を参照してください。
+- **iOS:** App Store 版は提供していません。Release の未署名 zip は Xcode で署名が必要です。[iOS ビルドガイド](apps/ios/README.md) を参照してください。HarmonyOS では DevEco で署名したビルドが必要です。[HarmonyOS ガイド](apps/harmony/README.md)（中国語）を参照してください。
 
 <a id="build"></a>
 
@@ -72,8 +72,8 @@ CrossDesk は、デスクトップ、ブラウザ、モバイル、ターミナ�
 デスクトップクライアントは Xmake を使用します。Git、Xmake 3.1.1 以降、お使いのプラットフォーム用のツールチェーンと依存関係をインストールしてから、ソースとサブモジュールをクローンします。
 
 ```bash
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
-cd crossdesk
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+cd crossdesk-custom
 ```
 
 - **デスクトップ:** [Windows](docs/BUILD_EN.md#windows)、[macOS](docs/BUILD_EN.md#macos)、[Linux](docs/BUILD_EN.md#linux) の手順に従って、設定、ビルド、実行を行います。パッケージング、署名、CI の設定については [完全なビルドガイド](docs/BUILD_EN.md) を参照してください。
@@ -87,7 +87,7 @@ cd crossdesk
 ### デバイス ID で接続する
 
 1. **ホストを準備します。** 操作したいコンピューターに CrossDesk をインストールして起動し、ID モードを選択して、サーバーに接続済みの状態になるまで待ちます。その後、**ローカルデスクトップ** で ID とパスワードを確認します。
-2. **接続します。** 別のコンピューターでホストの 9 桁の ID を入力し、**接続** をクリックします。ネイティブのモバイルクライアントや [Web クライアント](https://web.crossdesk.cn/) からも接続できます。
+2. **接続します。** 別のコンピューターでホストの 9 桁の ID を入力し、**接続** をクリックします。ネイティブのモバイルクライアントからも接続できます。
 3. **パスワードを確認します。** ホストの現在の接続パスワードを入力し、デスクトップが表示されるまで待ちます。デスクトップ版では **パスワードを記憶する** を選択すると、後で **最近の接続** から再接続できます。
 
 セルフホスティングの場合は、両端を同じサービスに接続し、クライアントをアップグレードする前にサーバーを更新してください。接続手順は [ユーザーガイド](docs/USER_GUIDE_EN.md#quick-start) を、接続、映像、入力の問題については [FAQ](docs/FAQ.md#english) を参照してください。
@@ -208,6 +208,8 @@ ANSI は文字を、Kitty はピクセルを表示します。見た目はター
 
 ### npm からインストールして接続する
 
+> このカスタムリポジトリは CLI / MCP を npm registry に公開していません。必ず [Release](https://github.com/Mystyan/crossdesk-custom/releases) の `CrossDesk-CLI-*.tgz` / `CrossDesk-MCP-*.tgz` を使用してください。以下の npm registry 手順は上流 CrossDesk 向けの参考情報です。
+
 **Node.js 22 以降** と npm をインストールしてから、[@chunkdash/crossdesk-cli](https://www.npmjs.com/package/@chunkdash/crossdesk-cli) を入手します。npm がお使いの OS と CPU アーキテクチャに合ったネイティブの実行ファイルを選択するため、Xmake や C++ のツールチェーンは不要です。
 
 ```sh
@@ -274,7 +276,7 @@ iOS、Android、HarmonyOS のスマートフォンやタブレットでは、対
 
 ### iOS / iPadOS
 
-ネイティブの操作側クライアントを [App Store](https://apps.apple.com/app/id6828859211) からインストールします。タッチと仮想マウス、複数のモニター、リモート音声、ファイル転送、テキストのクリップボードに対応しています。フローティングメニューの **クリップボード** をタップすると、ローカルのテキストを 1 回あたり最大 128 KiB まで送信できます。ビデオ設定では、対応しているリモートディスプレイの解像度を変更でき、確定した選択は記憶されます。iPhone と iPad は現在リモートホストとしては動作できません。アプリ内の更新確認は App Store に誘導されます。
+このカスタム版は App Store では配布していません。Release の未署名 zip を Xcode で署名してインストールします。タッチと仮想マウス、複数のモニター、リモート音声、ファイル転送、テキストのクリップボードに対応しています。フローティングメニューの **クリップボード** をタップすると、ローカルのテキストを 1 回あたり最大 128 KiB まで送信できます。ビデオ設定では、対応しているリモートディスプレイの解像度を変更でき、確定した選択は記憶されます。iPhone と iPad は現在リモートホストとしては動作できません。アプリ内の更新確認は App Store に誘導されます。
 
 [ユーザーガイド](docs/USER_GUIDE_EN.md#ios) · [ビルドと署名](apps/ios/README.md)
 
@@ -308,7 +310,7 @@ PC 版クライアントは操作側とホストの両方として動作し、�
 
 独自のシグナリングサービスと TURN サービスをホストし、**設定 → 一般 → セルフホストサーバー** で有効にします。操作側とホストの両方が同じサービスを使用する必要があります。
 
-[デプロイガイド](docs/SELF_HOSTING_EN.md) · [クライアントの設定](docs/USER_GUIDE_EN.md#self-hosting) · [サーバーのソース](https://github.com/kunkundi/crossdesk-server) · [Web クライアントのデプロイ](https://github.com/kunkundi/crossdesk-web-client)
+[デプロイガイド](docs/SELF_HOSTING_EN.md) · [クライアントの設定](docs/USER_GUIDE_EN.md#self-hosting) · [サーバーのソース](https://github.com/kunkundi/crossdesk-server)
 
 <a id="development"></a>
 
@@ -323,7 +325,7 @@ PC 版クライアントは操作側とホストの両方として動作し、�
 - [アーキテクチャと連携](docs/README.md#构建与集成)（中国語）: GUI と接続のアーキテクチャ、CLI / MCP のインターフェイス、対応プラットフォーム。
 - [バージョンとリリース](docs/VERSIONING.md)（中国語）: コンポーネントのバージョン同期、リリース番号、更新マニフェスト。
 
-デスクトップのメインメニューから **フィードバック・ご提案** を開くと、診断ログをエクスポートして [Issue を報告](https://github.com/kunkundi/crossdesk/issues) できます。両方のオペレーティングシステム、クライアントのバージョン、接続モード、エラーメッセージ、再現手順を記載してください。共有する前に、ログやスクリーンショットに個人情報が含まれていないか確認してください。[フィードバックと診断ログ](docs/USER_GUIDE_EN.md#feedback) を参照してください。
+デスクトップのメインメニューから **フィードバック・ご提案** を開くと、診断ログをエクスポートして [Issue を報告](https://github.com/Mystyan/crossdesk-custom/issues) できます。両方のオペレーティングシステム、クライアントのバージョン、接続モード、エラーメッセージ、再現手順を記載してください。共有する前に、ログやスクリーンショットに個人情報が含まれていないか確認してください。[フィードバックと診断ログ](docs/USER_GUIDE_EN.md#feedback) を参照してください。
 
 ## 謝辞とライセンス
 
@@ -333,11 +335,10 @@ Copyright (c) 2026 JUNKUN DI.
 
 CrossDesk は [GPL-3.0-only](LICENSE) のもとでライセンスされています。[プライバシーポリシー](PRIVACY.md#english) を参照してください。
 
-### コード署名ポリシー
+### コード署名
 
-CrossDesk は、このリポジトリからビルドされた公式の Windows リリースの署名に SignPath.io を使用しています。
-
-**無料のコード署名は [SignPath.io](https://signpath.io/) により提供され、証明書は [SignPath Foundation](https://signpath.org/) が発行しています。**
-
-- **コミッターとレビュアー:** [kunkundi](https://github.com/kunkundi)
-- **承認者:** [kunkundi](https://github.com/kunkundi)
+- **Windows:** 固定の自己署名証明書で署名し、Release に `CrossDesk-Custom-CodeSigning.cer` を添付しています。信頼されたルート証明機関 / 信頼された発行元にインポートすると未知の発行元の警告が消えます。
+- **Android:** 固定のプロジェクトキーで署名しているため、以降のカスタム版を上書きインストールできます。
+- **macOS:** ad-hoc 署名のみで、公証は未実施です。Gatekeeper の警告を消すには Apple Developer ID と公証が必要です。
+- **iOS / HarmonyOS:** Apple / Huawei の開発者証明書が必要で、CI では生成できません。
+- 署名素材は公開リポジトリの `.github/signing/` にあり、バージョン整合と上書き更新のためのもので、セキュリティ境界ではありません。詳細は [署名素材の説明](.github/signing/README.md) を参照してください。

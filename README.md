@@ -1,20 +1,19 @@
 <div align="center">
   <img src="docs/images/crossdesk-banner.svg" width="420" alt="CrossDesk logo with the icon on the left and a two-tone wordmark on the right" />
-  <p>A lightweight, cross-platform remote desktop for computers, browsers, mobile devices, and terminals, with DeskHub for viewing and controlling multiple desktops.</p>
-  <p><a href="https://www.crossdesk.cn/">Website</a> · <a href="https://github.com/kunkundi/crossdesk/releases">Download</a> · <a href="#build">Build guide</a> · <a href="https://web.crossdesk.cn/">Open Web Client</a> · <a href="README_ZH.md">中文</a> · <a href="README_RU.md">Русский</a> · <a href="README_JA.md">日本語</a></p>
+  <p>CrossDesk Custom: a self-hosted fork of CrossDesk with sponsor content and the official public service removed. The default server is <code>crossdesk.mystyan.com:19090</code>.</p>
+  <p><a href="https://github.com/Mystyan/crossdesk-custom/releases">Download</a> · <a href="#build">Build guide</a> · <a href="#update">Updates and signing</a> · <a href="#self-hosting">Self-hosting</a> · <a href="README_ZH.md">中文</a> · <a href="README_RU.md">Русский</a> · <a href="README_JA.md">日本語</a></p>
 </div>
 
 <div align="center">
 
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20HarmonyOS-blue?style=flat)](#download)
 
-[![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20Web%20%7C%20CLI-2ea44f?style=flat)](#download)
+[![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20CLI-2ea44f?style=flat)](#download)
 
-[![Release](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat)](https://github.com/kunkundi/crossdesk/releases)
-[![npm](https://img.shields.io/npm/v/%40chunkdash%2Fcrossdesk-cli?style=flat)](https://www.npmjs.com/package/@chunkdash/crossdesk-cli)
-[![Build](https://img.shields.io/github/actions/workflow/status/kunkundi/crossdesk/build.yml?style=flat&label=build)](https://github.com/kunkundi/crossdesk/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/Mystyan/crossdesk-custom?style=flat)](https://github.com/Mystyan/crossdesk-custom/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/Mystyan/crossdesk-custom/build.yml?style=flat&label=build)](https://github.com/Mystyan/crossdesk-custom/actions/workflows/build.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/kunkundi/crossdesk?style=flat&label=stars)](https://github.com/kunkundi/crossdesk/stargazers)
+[![Stars](https://img.shields.io/github/stars/Mystyan/crossdesk-custom?style=flat&label=stars)](https://github.com/Mystyan/crossdesk-custom/stargazers)
 
 </div>
 
@@ -22,9 +21,24 @@
 
 ## Overview
 
-CrossDesk connects your computers from desktop, browser, mobile, and terminal clients, with a desktop wall for viewing and controlling multiple devices together. It is built on [MiniRTC](https://github.com/kunkundi/minirtc) and supports self-hosting.
+CrossDesk Custom is a self-hosted fork of [CrossDesk](https://github.com/kunkundi/crossdesk) based on upstream v1.7.8, with Windows, macOS, Linux, Android, iOS and HarmonyOS clients. It is built on [MiniRTC](https://github.com/kunkundi/minirtc) and keeps only the self-hosted connection mode.
 
-[Features](#features) · [Download and platforms](#download) · [Build guide](#build) · [Quick start](#quick-start) · [Terminal CLI](#cli) · [Agent / MCP](#mcp) · [Direct IP](#lan-direct) · [Trusted devices](#trusted-devices) · [Preview](#preview) · [User guide](docs/USER_GUIDE_EN.md) · [Self-hosting](#self-hosting) · [Documentation and feedback](#development)
+[Features](#features) · [Customization and updates](#update) · [Download and platforms](#download) · [Build guide](#build) · [Quick start](#quick-start) · [Terminal CLI](#cli) · [Agent / MCP](#mcp) · [Direct IP](#lan-direct) · [Trusted devices](#trusted-devices) · [Preview](#preview) · [User guide](docs/USER_GUIDE_EN.md) · [Self-hosting](#self-hosting) · [Documentation and feedback](#development)
+
+<a id="update"></a>
+
+## Customization and updates
+
+This repository publishes self-hosted builds only and never connects to the official public service:
+
+- Sponsor, advertising and promotion entries are removed.
+- Official/public identity and connection logic is removed; only self-hosted identities remain. The default server is prefilled as `crossdesk.mystyan.com:19090`.
+- The desktop client checks `version.json` from the latest release of this repository at startup and every 6 hours, downloads the installer, verifies its SHA-256, then launches the system installer.
+- Android, iOS and HarmonyOS show the new version and open the release download page; those systems do not allow in-app self-installation.
+- [publish-build.yml](https://github.com/Mystyan/crossdesk-custom/blob/main/.github/workflows/publish-build.yml) assembles standardized assets, `SHA256SUMS` and `version.json` for every release.
+- The default branch is `main`; the manifest URL is `https://github.com/Mystyan/crossdesk-custom/releases/latest/download/version.json`.
+
+See [signing](#signing) for signing status and limitations.
 
 <a id="features"></a>
 
@@ -44,37 +58,38 @@ CrossDesk connects your computers from desktop, browser, mobile, and terminal cl
 
 ## Download and platform support
 
-Get a package matching your OS and CPU architecture from the [website](https://www.crossdesk.cn/) or [GitHub Releases](https://github.com/kunkundi/crossdesk/releases), or open the [Web Client](https://web.crossdesk.cn/) directly.
+Download the package matching your OS and CPU architecture from [GitHub Releases](https://github.com/Mystyan/crossdesk-custom/releases). This custom repository does not ship a web client; deploy the upstream web client against the same self-hosted service if you need browser access.
 
 | Platform | Support and installation |
 | --- | --- |
-| Windows | **Control + host**. Windows 10+, x64; `.exe` installer, with portable builds also supported |
-| macOS | **Control + host**. macOS 14.0+; x64 / arm64 `.pkg` for Intel / Apple Silicon |
-| Linux | **Control + host**. Ubuntu 20.04+, glibc 2.31 baseline; amd64 / arm64 `.deb` |
-| iOS / iPadOS | **Control only**. Install from the [App Store](https://apps.apple.com/app/id6828859211); check the listing for its OS requirements. Current source targets iOS 16.0+ and can also be built and signed locally |
-| Android | **Control only**. Android 8.0+, arm64; install the signed APK or build from source |
+| Windows | **Control + host**. Windows 10+, x64; `.exe` installer and portable package, signed with a fixed self-signed certificate |
+| macOS | **Control + host**. macOS 14.0+; x64 / arm64 `.pkg` for Intel / Apple Silicon, ad-hoc signed and not notarized |
+| Linux | **Control + host**. Ubuntu 20.04+, glibc 2.31 baseline; amd64 `.deb` |
+| iOS / iPadOS | **Control only**. Unsigned zip that must be signed with Xcode; the App Store build is not provided |
+| Android | **Control only**. Android 8.0+, arm64; APK signed with the fixed project key |
 | HarmonyOS PC (development) | **Control + host**. API 26, arm64; build and sign a HAP with DevEco; physical-device validation is ongoing |
 | HarmonyOS phones / tablets (development) | **Control only**. API 20+, arm64; build and sign a HAP with DevEco; physical-device validation is ongoing |
-| Web | **Control only**. A WebRTC-capable browser; no client installation on the controlling device |
-| Terminal CLI (development) | **Control only**. Distribution targets: macOS / Linux (x64, arm64) and Windows (x64). [Install from npm](#cli-npm) or build from source; see the [CLI guide](apps/cli/README.md) (Chinese) for system requirements and compatibility |
-| MCP (development) | **Control only**. Operate and watch a remote computer in Codex or DSH. DSH needs one plugin package; Codex also needs Node.js 22+. See [installation and usage](apps/mcp/README.md) (Chinese) |
+| Terminal CLI (development) | **Control only**. macOS / Linux (x64, arm64) and Windows (x64); install npm tarballs from the release or build from source |
+| MCP (development) | **Control only**. Operate and watch a remote computer in Codex or DSH; install the tarballs from the release. See [installation and usage](apps/mcp/README.md) (Chinese) |
 
 Choose the package for your operating system and processor. Some development features may not be available in released packages; check the release notes for your download.
 
-- **Linux:** use `crossdesk-linux-…deb` for an existing desktop, or `crossdesk-virtual-desktop-xfce-…deb` for a server needing a separate Xfce desktop. Choose one. See [installation details](docs/USER_GUIDE_EN.md#installation) and [headless operation](docs/HEADLESS_EN.md).
-- **macOS:** grant Screen Recording and Accessibility when prompted on first launch. These enable desktop capture and remote keyboard/mouse input. See [permissions](docs/USER_GUIDE_EN.md#installation).
-- **iOS:** install from the [App Store](https://apps.apple.com/app/id6828859211). Unsigned GitHub artifacts still require signing; see the [iOS build guide](apps/ios/README.md). HarmonyOS requires a signed DevEco build; see the [HarmonyOS guide](apps/harmony/README.md) (Chinese).
+- **Linux:** use `CrossDesk-v<version>-linux-x64.deb` for an existing desktop, or `CrossDesk-v<version>-linux-x64-virtual-desktop.deb` for a server needing a separate Xfce desktop. Choose one. See [installation details](docs/USER_GUIDE_EN.md#installation) and [headless operation](docs/HEADLESS_EN.md).
+- **macOS:** grant Screen Recording and Accessibility when prompted on first launch. These enable desktop capture and remote keyboard/mouse input. The package is ad-hoc signed and not notarized, so Gatekeeper may require opening it from the context menu. See [permissions](docs/USER_GUIDE_EN.md#installation).
+- **iOS / HarmonyOS:** the iOS zip in the release is unsigned and requires Xcode signing; see the [iOS build guide](apps/ios/README.md). HarmonyOS requires a signed DevEco build; see the [HarmonyOS guide](apps/harmony/README.md) (Chinese).
 
 <a id="build"></a>
 
 ## Build guide
 
-The desktop client uses Xmake. Install Git, Xmake 3.1.1 or newer, and the toolchain and dependencies for your platform, then clone the source and submodules:
+The desktop client is built with Xmake. Install Git, Xmake 3.1.1 or newer, and the platform toolchain, then clone this repository with submodules:
 
 ```bash
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
-cd crossdesk
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+cd crossdesk-custom
 ```
+
+The default branch is `main`. Signing material, release automation and the fixed build keys are documented in [.github/signing/README.md](.github/signing/README.md).
 
 - **Desktop:** follow the [Windows](docs/BUILD_EN.md#windows), [macOS](docs/BUILD_EN.md#macos), or [Linux](docs/BUILD_EN.md#linux) steps to configure, build, and run. See the [full build guide](docs/BUILD_EN.md) for packaging, signing, and CI configuration.
 - **Mobile and HarmonyOS:** [iOS / iPadOS](apps/ios/README.md), [Android](apps/android/README.md), [HarmonyOS phones / tablets](apps/harmony/README.md), and [HarmonyOS PC](apps/harmony/desktop-port/README.md) (Chinese).
@@ -87,10 +102,10 @@ cd crossdesk
 ### Connect by device ID
 
 1. **Prepare the host.** Install and run CrossDesk on the computer to control, select ID mode, and wait for the server-connected status, then find its ID and password under **Local Desktop**.
-2. **Connect.** On another computer, enter the host's 9-digit ID and click **Connect**. Native mobile clients and the [Web Client](https://web.crossdesk.cn/) can also connect.
+2. **Connect.** On another computer, enter the host's 9-digit ID and click **Connect**. Native mobile clients can also connect.
 3. **Verify the password.** Enter the host's current connection password and wait for the desktop to appear. On desktop, select **Remember password** to reconnect later from **Recent Connections**.
 
-For self-hosting, connect both ends to the same service and update the server before upgrading clients. See the [user guide](docs/USER_GUIDE_EN.md#quick-start) for connection steps and the [FAQ](docs/FAQ.md#english) for connection, video, and input problems.
+This custom build uses `crossdesk.mystyan.com:19090` by default, so no server setup is needed after installation. To use another self-hosted service, change it under **Settings → General → Self-Hosted Config**. For self-hosting, connect both ends to the same service and update the server before upgrading clients. See the [user guide](docs/USER_GUIDE_EN.md#quick-start) for connection steps and the [FAQ](docs/FAQ.md#english) for connection, video, and input problems.
 
 <a id="lan-direct"></a>
 
@@ -206,26 +221,19 @@ ANSI displays characters; Kitty displays pixels. Appearance depends on terminal 
 
 <a id="cli-npm"></a>
 
-### Install from npm and connect
+### Install from the release
 
-Install **Node.js 22 or later** and npm, then get [@chunkdash/crossdesk-cli](https://www.npmjs.com/package/@chunkdash/crossdesk-cli). npm selects the native executable for your OS and CPU architecture; Xmake and a C++ toolchain are not required.
+The terminal CLI is published as npm tarballs in this repository's releases. Install **Node.js 22 or later** and npm, download the entry package and the platform package for the same version, then run:
 
 ```sh
-npm install -g @chunkdash/crossdesk-cli@latest
+npm install -g ./CrossDesk-CLI-v0.2.0-base.tgz ./CrossDesk-CLI-v0.2.0-<platform>.tgz
 crossdesk-cli doctor --json
 crossdesk-cli 123456789
 ```
 
-Replace `123456789` with the host's 9-digit device ID and enter its password at the hidden prompt. Connections start in read-only, silent mode; `doctor` checks the local environment without connecting. To update, run `npm install -g @chunkdash/crossdesk-cli@latest` again.
+Platform packages: `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, `windows-x64`. Replace `123456789` with the host's 9-digit device ID and enter its password at the hidden prompt. Connections start in read-only, silent mode; `doctor` checks the local environment without connecting.
 
-You can also use `npx` without a global installation. The first run downloads the matching platform package:
-
-```sh
-npx @chunkdash/crossdesk-cli@latest doctor --json
-npx @chunkdash/crossdesk-cli@latest 123456789
-```
-
-Install the main `@chunkdash/crossdesk-cli` package with npm optional dependencies enabled; do not add `--omit=optional`. Installing a platform package alone does not register the `crossdesk-cli` command. See the [npm distribution guide](apps/cli/docs/npm-distribution.md) (Chinese) for platform requirements, migration from older packages, and troubleshooting.
+This custom repository does not publish CLI or MCP packages to the upstream npm registry; use the release attachments. See the [CLI guide](apps/cli/README.md) (Chinese) for runtime requirements and troubleshooting.
 
 ### Everyday controls
 
@@ -274,7 +282,7 @@ On iOS, Android and HarmonyOS phones and tablets, open the floating session menu
 
 ### iOS / iPadOS
 
-Install the native controller from the [App Store](https://apps.apple.com/app/id6828859211). It supports touch and a virtual mouse, multiple monitors, remote audio, file transfers, and text clipboard. Tap **Clipboard** in the floating menu to send local text, up to 128 KiB per transfer. Video settings can change supported remote display resolutions and remember confirmed choices. iPhone and iPad cannot currently act as remote hosts; in-app update checks point to the App Store.
+This custom build does not provide an App Store version. The iOS controller in the release is an unsigned zip that must be signed with Xcode. It supports touch and a virtual mouse, multiple monitors, remote audio, file transfers, and text clipboard. Tap **Clipboard** in the floating menu to send local text, up to 128 KiB per transfer. Video settings can change supported remote display resolutions and remember confirmed choices. iPhone and iPad cannot currently act as remote hosts; in-app update checks still point to the App Store.
 
 [User guide](docs/USER_GUIDE_EN.md#ios) · [Build and signing](apps/ios/README.md)
 
@@ -282,7 +290,7 @@ Install the native controller from the [App Store](https://apps.apple.com/app/id
 
 ### Android
 
-The native controller supports touch, external keyboards and mice, monitor switching, file transfers, text clipboard, and video settings. Switching apps uses Picture in Picture when available, with a background notification as a fallback. Use the floating menu to toggle the computer’s privacy screen. Android phones and tablets cannot currently act as hosts.
+The native controller supports touch, external keyboards and mice, monitor switching, file transfers, text clipboard, and video settings. The APK is signed with the fixed project key, so later custom versions install over it. Switching apps uses Picture in Picture when available, with a background notification as a fallback. Use the floating menu to toggle the computer’s privacy screen. Android phones and tablets cannot currently act as hosts.
 
 [User guide](docs/USER_GUIDE_EN.md#android) · [Build from source](apps/android/README.md) (Chinese)
 
@@ -306,9 +314,9 @@ The PC client acts as both controller and host, sharing the desktop UI and DeskH
 
 ## Self-hosting
 
-Host your own signaling and TURN services, then enable them under **Settings → General → Self-Hosted Config**. Both the controller and host must use the same service.
+Host your own signaling and TURN services, then enable them under **Settings → General → Self-Hosted Config**. Both the controller and host must use the same service. This custom build defaults to `crossdesk.mystyan.com:19090`, keeps only self-hosted identities, and never connects to the official public service.
 
-[Deployment guide](docs/SELF_HOSTING_EN.md) · [Client setup](docs/USER_GUIDE_EN.md#self-hosting) · [Server source](https://github.com/kunkundi/crossdesk-server) · [Web client deployment](https://github.com/kunkundi/crossdesk-web-client)
+[Deployment guide](docs/SELF_HOSTING_EN.md) · [Client setup](docs/USER_GUIDE_EN.md#self-hosting) · [Server source](https://github.com/kunkundi/crossdesk-server)
 
 <a id="development"></a>
 
@@ -323,21 +331,22 @@ Host your own signaling and TURN services, then enable them under **Settings →
 - [Architecture and integration](docs/README.md#构建与集成) (Chinese): GUI and connection architecture, CLI / MCP interfaces, and platform support.
 - [Versions and releases](docs/VERSIONING.md) (Chinese): component version synchronization, release numbering, and update manifests.
 
-Open **Feedback & suggestions** from the desktop main menu to export diagnostic logs and [report an issue](https://github.com/kunkundi/crossdesk/issues). Include both operating systems, client versions, connection mode, error message, and reproduction steps. Review logs and screenshots for private information before sharing. See [feedback and diagnostic logs](docs/USER_GUIDE_EN.md#feedback).
+Open **Feedback & suggestions** from the desktop main menu to export diagnostic logs and [report an issue](https://github.com/Mystyan/crossdesk-custom/issues). Include both operating systems, client versions, connection mode, error message, and reproduction steps. Review logs and screenshots for private information before sharing. See [feedback and diagnostic logs](docs/USER_GUIDE_EN.md#feedback).
 
 ## Acknowledgements and license
 
-Thanks to [HelloGitHub](https://hellogithub.com/), [Ruanyf Weekly](https://github.com/ruanyf/weekly), and the [LinuxDo](https://linux.do) community for featuring CrossDesk and contributing feedback.
+This project is based on [CrossDesk](https://github.com/kunkundi/crossdesk) by JUNKUN DI and [MiniRTC](https://github.com/kunkundi/minirtc). Thanks to the upstream authors and community.
 
 Copyright (c) 2026 JUNKUN DI.
 
 CrossDesk is licensed under [GPL-3.0-only](LICENSE). See the [Privacy Policy](PRIVACY.md#english).
 
-### Code signing policy
+<a id="signing"></a>
 
-CrossDesk uses SignPath.io to sign official Windows releases built from this repository.
+## Signing
 
-**Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).**
-
-- **Committers and reviewers:** [kunkundi](https://github.com/kunkundi)
-- **Approvers:** [kunkundi](https://github.com/kunkundi)
+- **Windows:** the installer and executables are signed with a fixed self-signed certificate. The release includes `CrossDesk-Custom-CodeSigning.cer`; import it into Trusted Root Certification Authorities / Trusted Publishers to remove the unknown-publisher prompt.
+- **Android:** the release APK is signed with the fixed project key, so later custom versions install over it.
+- **macOS:** the app is ad-hoc signed and the package is not notarized. Removing the Gatekeeper prompt requires an Apple Developer ID certificate and notarization.
+- **iOS / HarmonyOS:** these require Apple or Huawei developer certificates, which cannot be generated by CI.
+- **Security note:** signing material lives in the public `.github/signing/` directory. It keeps builds consistent and upgradeable but is not a security boundary. Move it to Actions Secrets before distributing to untrusted users. See [signing material](.github/signing/README.md).

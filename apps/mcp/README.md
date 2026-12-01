@@ -11,7 +11,7 @@
 需要准备两台电脑：
 
 - **本机**：运行 Codex 桌面版或 DeepSeek Harness（DSH）桌面版，安装 CrossDesk MCP。
-- **远端电脑**：安装并运行 [CrossDesk](https://www.crossdesk.cn/)，保持在线，准备好客户端显示的 9 位设备 ID 和访问密码。按系统提示授予屏幕录制、辅助功能等权限，详见 [客户端使用指南](../../docs/USER_GUIDE.md)。
+- **远端电脑**：安装并运行 [CrossDesk](https://github.com/Mystyan/crossdesk-custom/releases)，保持在线，准备好客户端显示的 9 位设备 ID 和访问密码。按系统提示授予屏幕录制、辅助功能等权限，详见 [客户端使用指南](../../docs/USER_GUIDE.md)。
 
 | 你使用的应用 | 本机需要准备什么 | 画面在哪里 |
 | --- | --- | --- |
@@ -31,25 +31,15 @@ MCP 通过原生 CLI 以设备 ID 建立会话，服务端需支持临时 `cli` 
 
 DSH 和 Codex 都使用下表中的**平台安装包**，其中已包含所需的原生程序。
 
-1. 登录 GitHub，打开 [CrossDesk 构建页面](https://github.com/kunkundi/crossdesk/actions/workflows/build-cli.yml)。
-2. 选择一次成功的运行，在页面的 **Artifacts** 区域下载与你的本机对应的文件。
-3. 解压下载的 `.zip`，取出里面的 `.tgz` 安装包，例如 `chunkdash-crossdesk-mcp-0.2.0.tgz`。保留 `.tgz`，安装时直接使用它。
+从 [最新 Release](https://github.com/Mystyan/crossdesk-custom/releases/latest) 下载与你的本机对应的 `CrossDesk-MCP-v0.2.0-<平台>.tgz`。Release 资产公开，无需登录 GitHub；不要从 Actions 构建产物下载，那里是外层 ZIP，还需额外解压。
 
-GitHub 要求登录后才能下载构建产物，操作说明见 [下载构建产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)。
-
-| 运行 Codex / DSH 的电脑 | 下载的产物名称 |
+| 运行 Codex / DSH 的电脑 | 下载的 Release 资产 |
 | --- | --- |
-| Apple Silicon Mac（M 系列芯片） | `crossdesk-mcp-darwin-arm64` |
-| Intel Mac | `crossdesk-mcp-darwin-x64` |
-| Linux x64（glibc） | `crossdesk-mcp-linux-x64` |
-| Linux arm64（glibc） | `crossdesk-mcp-linux-arm64` |
-| Windows x64 | `crossdesk-mcp-win32-x64` |
-
-Mac 可在“关于本机”中查看芯片；Windows 可在“设置 → 系统 → 系统信息”中查看系统类型；Linux 可运行 `uname -m` 查看架构，`x86_64` 对应 x64，`aarch64` 对应 arm64。
-
-不同平台解压后的 `.tgz` 文件名相同，请以下载时的产物名称区分。如果某次运行没有表中对应的产物，选择另一次提供该产物的运行；也可以按 [源码构建说明](DEVELOPMENT.md#从源码运行) 自行构建。
-
-下文以 `0.2.0` 为例。**所有 `/absolute/path/...` 都需要换成自己电脑上的完整路径**，版本号也应与实际下载的文件一致。路径中有空格时保留引号。
+| Apple Silicon Mac（M 系列芯片） | `CrossDesk-MCP-v0.2.0-macos-arm64.tgz` |
+| Intel Mac | `CrossDesk-MCP-v0.2.0-macos-x64.tgz` |
+| Linux x64（glibc） | `CrossDesk-MCP-v0.2.0-linux-x64.tgz` |
+| Linux arm64（glibc） | `CrossDesk-MCP-v0.2.0-linux-arm64.tgz` |
+| Windows x64 | `CrossDesk-MCP-v0.2.0-windows-x64.tgz` |
 
 <a id="install-dsh"></a>
 
@@ -240,7 +230,7 @@ dsh plugin --profile desktop remove @chunkdash/crossdesk-mcp
 | 提示 `NATIVE_PACKAGE_MISSING` 或 `NATIVE_PROTOCOL_MISMATCH` | 重新安装表中对应平台的完整包；源码运行请检查 [原生程序配置](DEVELOPMENT.md#从源码运行) |
 | 为什么没有自动重连 | 在 **会话详情** 中按需启用“断线自动恢复”；此功能需要已保存的自动连接授权和可用凭据，主动断开不会触发恢复 |
 
-如果仍有问题，可 [提交反馈](https://github.com/kunkundi/crossdesk/issues)，说明本机和远端系统、Codex / DSH 版本、安装包来源、报错内容及复现步骤。不要附上设备密码或带配对凭据的页面地址。
+如果仍有问题，可 [提交反馈](https://github.com/Mystyan/crossdesk-custom/issues)，说明本机和远端系统、Codex / DSH 版本、安装包来源、报错内容及复现步骤。不要附上设备密码或带配对凭据的页面地址。
 
 <a id="从源码运行"></a>
 

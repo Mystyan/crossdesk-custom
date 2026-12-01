@@ -1,20 +1,20 @@
 <div align="center">
   <img src="docs/images/crossdesk-banner.svg" width="420" alt="Логотип CrossDesk" />
   <p>Лёгкий кроссплатформенный клиент удалённого рабочего стола для компьютера, браузера, телефона и терминала. В DeskHub можно видеть экраны нескольких компьютеров и управлять ими из одного окна.</p>
-  <p><a href="https://www.crossdesk.cn/">Сайт</a> · <a href="https://github.com/kunkundi/crossdesk/releases">Скачать</a> · <a href="#build">Сборка</a> · <a href="https://web.crossdesk.cn/">Открыть веб-клиент</a> · <a href="README.md">English</a> · <a href="README_ZH.md">中文</a> · <a href="README_JA.md">日本語</a></p>
+  <p>CrossDesk Custom: сборка для самостоятельного хостинга без спонсорского контента и официального публичного сервиса. Сервер по умолчанию: <code>crossdesk.mystyan.com:19090</code>.</p>
+  <p><a href="https://github.com/Mystyan/crossdesk-custom/releases">Скачать</a> · <a href="#build">Сборка</a> · <a href="README.md">English</a> · <a href="README_ZH.md">中文</a> · <a href="README_JA.md">日本語</a></p>
 </div>
 
 <div align="center">
 
 [![Платформы](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20HarmonyOS-blue?style=flat)](#download)
 
-[![Клиенты](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20Web%20%7C%20CLI-2ea44f?style=flat)](#download)
+[![Клиенты](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20CLI-2ea44f?style=flat)](#download)
 
-[![Релиз](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat)](https://github.com/kunkundi/crossdesk/releases)
-[![npm](https://img.shields.io/npm/v/%40chunkdash%2Fcrossdesk-cli?style=flat)](https://www.npmjs.com/package/@chunkdash/crossdesk-cli)
-[![Сборка](https://img.shields.io/github/actions/workflow/status/kunkundi/crossdesk/build.yml?style=flat&label=build)](https://github.com/kunkundi/crossdesk/actions/workflows/build.yml)
+[![Релиз](https://img.shields.io/github/v/release/Mystyan/crossdesk-custom?style=flat)](https://github.com/Mystyan/crossdesk-custom/releases)
+[![Сборка](https://img.shields.io/github/actions/workflow/status/Mystyan/crossdesk-custom/build.yml?style=flat&label=build)](https://github.com/Mystyan/crossdesk-custom/actions/workflows/build.yml)
 [![Лицензия GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat)](LICENSE)
-[![Звёзды на GitHub](https://img.shields.io/github/stars/kunkundi/crossdesk?style=flat&label=stars)](https://github.com/kunkundi/crossdesk/stargazers)
+[![Звёзды на GitHub](https://img.shields.io/github/stars/Mystyan/crossdesk-custom?style=flat&label=stars)](https://github.com/Mystyan/crossdesk-custom/stargazers)
 
 </div>
 
@@ -42,26 +42,26 @@ CrossDesk позволяет подключаться к компьютеру и
 
 ## Загрузка и поддерживаемые платформы
 
-Скачайте пакет для своей ОС и архитектуры процессора с [сайта проекта](https://www.crossdesk.cn/) или со [страницы релизов GitHub](https://github.com/kunkundi/crossdesk/releases). Для подключения из браузера откройте [веб-клиент](https://web.crossdesk.cn/).
+Скачайте пакет для своей ОС и архитектуры процессора со [страницы релизов GitHub](https://github.com/Mystyan/crossdesk-custom/releases). Этот репозиторий не содержит веб-клиента. Подробности о сборке, обновлении и подписи см. в [README_ZH.md](README_ZH.md) или [README.md](README.md).
 
 | Платформа | Что поддерживается и как установить |
 | --- | --- |
 | Windows | **Управление и приём подключений.** Windows 10 и новее, x64. Установщик `.exe` или портативная сборка |
 | macOS | **Управление и приём подключений.** macOS 14.0 и новее. Пакет `.pkg` для Intel (x64) или Apple Silicon (arm64) |
 | Linux | **Управление и приём подключений.** Ubuntu 20.04 и новее, базовая версия glibc 2.31. Пакеты `.deb` для amd64 и arm64 |
-| iOS / iPadOS | **Только управление.** Установите из [App Store](https://apps.apple.com/app/id6828859211). Требования к ОС указаны на странице приложения. Версия из текущих исходников рассчитана на iOS 16.0 и новее, её можно собрать и подписать самостоятельно |
+| iOS / iPadOS | **Только управление.** Неподписанный zip нужно подписать в Xcode. В этой сборке нет версии из App Store |
 | Android | **Только управление.** Android 8.0 и новее, arm64. Установите подписанный APK или соберите приложение из исходников |
 | HarmonyOS для ПК (в разработке) | **Управление и приём подключений.** API 26, arm64. Соберите и подпишите HAP в DevEco. Проверка на физических устройствах продолжается |
 | HarmonyOS для телефонов и планшетов (в разработке) | **Только управление.** API 20 и новее, arm64. Соберите и подпишите HAP в DevEco. Проверка на физических устройствах продолжается |
 | Веб-клиент | **Только управление.** Достаточно браузера с поддержкой WebRTC, установка приложения на управляющем устройстве не требуется |
-| Терминальный клиент (в разработке) | **Только управление.** Пакеты предназначены для macOS и Linux (x64, arm64) и Windows (x64). Доступны [установка из npm](#cli-npm) и сборка из исходников. См. [требования и совместимость](apps/cli/README.md) (на китайском) |
+| Терминальный клиент (в разработке) | **Только управление.** Пакеты предназначены для macOS и Linux (x64, arm64) и Windows (x64). Доступна [установка из Release](#cli-npm) и сборка из исходников. См. [требования и совместимость](apps/cli/README.md) (на китайском) |
 | MCP (в разработке) | **Только управление.** Наблюдение и управление из Codex или DSH. Для DSH нужен один пакет плагина, для Codex также требуется Node.js 22 или новее. См. [установку и использование](apps/mcp/README.md) (на китайском) |
 
 Некоторые возможности текущей ветки могут появиться в установочных пакетах позже. Уточняйте состав версии в примечаниях к релизу.
 
 - **Linux.** Для компьютера с рабочим столом выберите `crossdesk-linux-…deb`. Если серверу нужен отдельный рабочий стол Xfce, выберите `crossdesk-virtual-desktop-xfce-…deb`. Достаточно одного из этих пакетов. См. [установку](docs/USER_GUIDE_EN.md#installation) и [работу без монитора](docs/HEADLESS_EN.md).
 - **macOS.** При первом запуске разрешите запись экрана и доступ к функциям универсального доступа. Первое разрешение нужно для захвата изображения, второе — для удалённого ввода с клавиатуры и мыши. См. [настройку разрешений](docs/USER_GUIDE_EN.md#installation).
-- **iOS.** Установите приложение из [App Store](https://apps.apple.com/app/id6828859211). Сборку с GitHub перед установкой на устройство нужно подписать. См. [руководство по сборке для iOS](apps/ios/README.md). Для HarmonyOS нужна подписанная сборка DevEco. См. [руководство по HarmonyOS](apps/harmony/README.md) (на китайском).
+- **iOS.** Версия из App Store не предоставляется. Неподписанный zip из релиза нужно подписать в Xcode. См. [руководство по сборке для iOS](apps/ios/README.md). Для HarmonyOS нужна подписанная сборка DevEco. См. [руководство по HarmonyOS](apps/harmony/README.md) (на китайском).
 
 <a id="build"></a>
 
@@ -70,8 +70,8 @@ CrossDesk позволяет подключаться к компьютеру и
 Для настольного клиента установите Git, Xmake версии 3.1.1 или новее, инструменты сборки и зависимости для своей платформы. Затем клонируйте репозиторий вместе с подмодулями.
 
 ```bash
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
-cd crossdesk
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+cd crossdesk-custom
 ```
 
 - **Настольный клиент.** Инструкции по настройке, сборке и запуску доступны для [Windows](docs/BUILD_EN.md#windows), [macOS](docs/BUILD_EN.md#macos) и [Linux](docs/BUILD_EN.md#linux). Упаковка, подпись и настройка CI описаны в [полном руководстве](docs/BUILD_EN.md).
@@ -85,7 +85,7 @@ cd crossdesk
 ### Подключение по ID устройства
 
 1. **Подготовьте удалённый компьютер.** Установите и запустите на нём CrossDesk, выберите режим ID и дождитесь подключения к серверу. В разделе **Локальный рабочий стол** появятся ID и пароль.
-2. **Начните подключение.** На другом компьютере введите девятизначный ID удалённого компьютера и нажмите **Подключиться**. Для подключения также можно использовать мобильное приложение или [веб-клиент](https://web.crossdesk.cn/).
+2. **Начните подключение.** На другом компьютере введите девятизначный ID удалённого компьютера и нажмите **Подключиться**. Для подключения также можно использовать мобильное приложение.
 3. **Введите пароль.** Укажите текущий пароль удалённого компьютера и дождитесь появления рабочего стола. В настольном клиенте можно выбрать **Запомнить пароль**, чтобы в следующий раз подключиться из раздела **Недавние подключения**.
 
 Если вы используете собственный сервер, подключите к нему оба устройства. При обновлении сначала обновите сервер, затем клиенты. См. [руководство по подключению](docs/USER_GUIDE_EN.md#quick-start) и [ответы на вопросы о соединении, изображении и вводе](docs/FAQ.md#english) (на английском).
@@ -206,6 +206,10 @@ cd crossdesk
 
 ### Установка из npm и подключение
 
+### Установка из релиза
+
+> Этот кастомный репозиторий не публикует CLI / MCP в npm registry. Используйте `CrossDesk-CLI-*.tgz` / `CrossDesk-MCP-*.tgz` из [релиза](https://github.com/Mystyan/crossdesk-custom/releases). Инструкции ниже относятся к upstream-пакетам npm.
+
 Установите **Node.js 22 или новее** и npm, затем установите [@chunkdash/crossdesk-cli](https://www.npmjs.com/package/@chunkdash/crossdesk-cli). npm сам выберет исполняемый файл для вашей ОС и процессора. Xmake и компилятор C++ для этого не нужны.
 
 ```sh
@@ -272,7 +276,7 @@ crossdesk-cli 123456789 --renderer kitty
 
 ### iOS / iPadOS
 
-Установите приложение из [App Store](https://apps.apple.com/app/id6828859211). Оно поддерживает сенсорное управление и виртуальную мышь, несколько мониторов, удалённый звук, передачу файлов и текстовый буфер обмена. Выберите **Буфер обмена** в плавающем меню, чтобы отправить на компьютер текст объёмом до 128 КиБ за раз. В настройках видео можно выбрать поддерживаемое разрешение удалённого экрана. Приложение запомнит подтверждённый режим. iPhone и iPad могут только управлять другим устройством. Для обновления приложение открывает App Store.
+В этой сборке нет версии из App Store. Неподписанный zip из релиза нужно подписать в Xcode и установить. Поддерживаются сенсорное управление и виртуальная мышь, несколько мониторов, удалённый звук, передача файлов и текстовый буфер обмена. Выберите **Буфер обмена** в плавающем меню, чтобы отправить на компьютер текст объёмом до 128 КиБ за раз. В настройках видео можно выбрать поддерживаемое разрешение удалённого экрана. Приложение запомнит подтверждённый режим. iPhone и iPad могут только управлять другим устройством. Для обновления приложение открывает App Store.
 
 [Руководство пользователя](docs/USER_GUIDE_EN.md#ios) · [Сборка и подпись](apps/ios/README.md)
 
@@ -306,7 +310,7 @@ crossdesk-cli 123456789 --renderer kitty
 
 Разверните собственные службы сигнализации и TURN. Затем в разделе **Настройки → Общие → Собственный сервер** укажите его адрес и порт и включите эту настройку. Управляющее устройство и удалённый компьютер должны использовать один и тот же сервер.
 
-[Развёртывание сервера](docs/SELF_HOSTING_EN.md) · [Настройка клиента](docs/USER_GUIDE_EN.md#self-hosting) · [Исходный код сервера](https://github.com/kunkundi/crossdesk-server) · [Развёртывание веб-клиента](https://github.com/kunkundi/crossdesk-web-client)
+[Развёртывание сервера](docs/SELF_HOSTING_EN.md) · [Настройка клиента](docs/USER_GUIDE_EN.md#self-hosting) · [Исходный код сервера](https://github.com/kunkundi/crossdesk-server)
 
 <a id="development"></a>
 
@@ -321,7 +325,7 @@ crossdesk-cli 123456789 --renderer kitty
 - [Архитектура и интеграция](docs/README.md#构建与集成) (на китайском) — устройство графического клиента, установление соединений, интерфейсы CLI и MCP и поддержка платформ.
 - [Версии и релизы](docs/VERSIONING.md) (на китайском) — согласование версий компонентов, нумерация релизов и манифесты обновлений.
 
-Откройте **Отзывы и предложения** в главном меню настольного клиента, чтобы экспортировать диагностические журналы и [сообщить о проблеме](https://github.com/kunkundi/crossdesk/issues). Укажите ОС и версию CrossDesk на обоих устройствах, режим подключения, сообщение об ошибке и шаги для её воспроизведения. Перед публикацией проверьте, нет ли в журналах и снимках экрана личных данных. См. [экспорт диагностических журналов](docs/USER_GUIDE_EN.md#feedback).
+Откройте **Отзывы и предложения** в главном меню настольного клиента, чтобы экспортировать диагностические журналы и [сообщить о проблеме](https://github.com/Mystyan/crossdesk-custom/issues). Укажите ОС и версию CrossDesk на обоих устройствах, режим подключения, сообщение об ошибке и шаги для её воспроизведения. Перед публикацией проверьте, нет ли в журналах и снимках экрана личных данных. См. [экспорт диагностических журналов](docs/USER_GUIDE_EN.md#feedback).
 
 ## Благодарности и лицензия
 
@@ -333,9 +337,8 @@ CrossDesk распространяется по лицензии [GPL-3.0-only](
 
 ### Подпись кода
 
-CrossDesk использует SignPath.io для подписи официальных релизов Windows, собранных из этого репозитория.
-
-**Бесплатную подпись кода предоставляет [SignPath.io](https://signpath.io/), сертификат выдан [SignPath Foundation](https://signpath.org/).**
-
-- **Внесение изменений и проверка кода** — [kunkundi](https://github.com/kunkundi)
-- **Утверждение подписи** — [kunkundi](https://github.com/kunkundi)
+- **Windows:** установщик и исполняемые файлы подписаны фиксированным самоподписанным сертификатом; в релиз входит `CrossDesk-Custom-CodeSigning.cer`. После импорта в «Доверенные корневые центры сертификации» и «Доверенные издатели» предупреждение о неизвестном издателе исчезает.
+- **Android:** APK подписан фиксированным ключом проекта, поэтому последующие кастомные версии устанавливаются поверх.
+- **macOS:** только ad-hoc подпись, без нотаризации. Для снятия предупреждения Gatekeeper нужен Apple Developer ID и нотаризация.
+- **iOS / HarmonyOS:** требуются сертификаты Apple / Huawei, которые нельзя создать в CI.
+- Материалы подписи лежат в публичном каталоге `.github/signing/` и служат для согласованности версий и обновлений, а не для безопасности. Подробнее: [описание материалов подписи](.github/signing/README.md).

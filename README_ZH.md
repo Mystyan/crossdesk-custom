@@ -1,20 +1,19 @@
 <div align="center">
   <img src="docs/images/crossdesk-banner.svg" width="420" alt="CrossDesk 标志：图标在左，双色文字在右" />
-  <p>轻量、跨平台的远程桌面，支持电脑、浏览器、移动端和终端连接，用桌面墙集中查看与操控多台设备。</p>
-  <p><a href="https://www.crossdesk.cn/">官方网站</a> · <a href="https://github.com/kunkundi/crossdesk/releases">下载客户端</a> · <a href="#build">构建指南</a> · <a href="https://web.crossdesk.cn/">打开 Web 客户端</a> · <a href="README.md">English</a> · <a href="README_RU.md">Русский</a> · <a href="README_JA.md">日本語</a></p>
+  <p>CrossDesk Custom：基于上游 CrossDesk 的自托管定制版，移除赞助与官方公共服务，默认服务器 <code>crossdesk.mystyan.com:19090</code>。</p>
+  <p><a href="https://github.com/Mystyan/crossdesk-custom/releases">下载客户端</a> · <a href="#build">构建指南</a> · <a href="#update">更新与签名</a> · <a href="#self-hosting">自托管</a> · <a href="README.md">English</a> · <a href="README_RU.md">Русский</a> · <a href="README_JA.md">日本語</a></p>
 </div>
 
 <div align="center">
 
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20HarmonyOS-blue?style=flat)](#download)
 
-[![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20Web%20%7C%20CLI-2ea44f?style=flat)](#download)
+[![Clients](https://img.shields.io/badge/client-Desktop%20%7C%20Mobile%20%7C%20CLI-2ea44f?style=flat)](#download)
 
-[![Release](https://img.shields.io/github/v/release/kunkundi/crossdesk?style=flat)](https://github.com/kunkundi/crossdesk/releases)
-[![npm](https://img.shields.io/npm/v/%40chunkdash%2Fcrossdesk-cli?style=flat)](https://www.npmjs.com/package/@chunkdash/crossdesk-cli)
-[![Build](https://img.shields.io/github/actions/workflow/status/kunkundi/crossdesk/build.yml?style=flat&label=build)](https://github.com/kunkundi/crossdesk/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/Mystyan/crossdesk-custom?style=flat)](https://github.com/Mystyan/crossdesk-custom/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/Mystyan/crossdesk-custom/build.yml?style=flat&label=build)](https://github.com/Mystyan/crossdesk-custom/actions/workflows/build.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/kunkundi/crossdesk?style=flat&label=stars)](https://github.com/kunkundi/crossdesk/stargazers)
+[![Stars](https://img.shields.io/github/stars/Mystyan/crossdesk-custom?style=flat&label=stars)](https://github.com/Mystyan/crossdesk-custom/stargazers)
 
 </div>
 
@@ -22,9 +21,24 @@
 
 ## 项目简介
 
-CrossDesk 让你从电脑、浏览器、手机或终端（桌面 CLI）连接远端电脑，也能通过桌面墙集中查看与操控多台设备。项目基于 [MiniRTC](https://github.com/kunkundi/minirtc)，支持自托管。
+CrossDesk Custom 是 [CrossDesk](https://github.com/kunkundi/crossdesk) 的自托管定制构建，基于上游 v1.7.8，支持 Windows、macOS、Linux、Android、iOS 与鸿蒙客户端。项目基于 [MiniRTC](https://github.com/kunkundi/minirtc)，只保留自托管连接方式。
 
-[主要功能](#features) · [下载与平台支持](#download) · [构建指南](#build) · [快速连接](#quick-start) · [终端 CLI](#cli) · [Agent / MCP](#mcp) · [IP 直连](#lan-direct) · [可信设备](#trusted-devices) · [界面预览](#preview) · [使用指南](docs/USER_GUIDE.md) · [文档导航](docs/README.md) · [自托管](#self-hosting) · [文档与反馈](#development)
+[主要功能](#features) · [定制与更新](#update) · [下载与平台支持](#download) · [构建指南](#build) · [快速连接](#quick-start) · [终端 CLI](#cli) · [Agent / MCP](#mcp) · [IP 直连](#lan-direct) · [可信设备](#trusted-devices) · [界面预览](#preview) · [使用指南](docs/USER_GUIDE.md) · [文档导航](docs/README.md) · [自托管](#self-hosting) · [文档与反馈](#development)
+
+<a id="update"></a>
+
+## 定制与更新
+
+本仓库只提供自托管构建，不连接官方公共服务：
+
+- 移除赞助、广告与推广入口。
+- 删除官方/公共身份与连接逻辑，只保留自托管身份；默认服务器预填 `crossdesk.mystyan.com:19090`。
+- 桌面端在启动时及之后每 6 小时从本仓库最新 Release 的 `version.json` 检查更新；下载安装包后校验 SHA-256，再启动系统安装程序。
+- Android / iOS / 鸿蒙检测到新版本后跳转 Release 下载页；受系统限制不支持应用内自安装。
+- 发布由 [publish-build.yml](https://github.com/Mystyan/crossdesk-custom/blob/main/.github/workflows/publish-build.yml) 统一生成标准资产、`SHA256SUMS` 与 `version.json`。
+- 默认分支为 `main`；更新清单地址为 `https://github.com/Mystyan/crossdesk-custom/releases/latest/download/version.json`。
+
+签名状态与限制见 [签名说明](#signing)。
 
 <a id="features"></a>
 
@@ -44,37 +58,38 @@ CrossDesk 让你从电脑、浏览器、手机或终端（桌面 CLI）连接远
 
 ## 下载与平台支持
 
-从 [官方网站](https://www.crossdesk.cn/) 或 [GitHub Releases](https://github.com/kunkundi/crossdesk/releases) 下载与你的系统和 CPU 架构匹配的安装包；也可直接打开 [Web 客户端](https://web.crossdesk.cn/)。
+从 [GitHub Releases](https://github.com/Mystyan/crossdesk-custom/releases) 下载与你的系统和 CPU 架构匹配的安装包。本定制仓库不提供 Web 客户端；如需浏览器控制，可自行部署上游 Web 客户端并接入同一自托管服务。
 
 | 平台 | 支持范围与安装要求 |
 | --- | --- |
-| Windows | **控制 / 被控**；Windows 10+，x64；`.exe` 安装包，也支持便携构建 |
-| macOS | **控制 / 被控**；macOS 14.0+；按 Intel / Apple Silicon 选择 x64 / arm64 `.pkg` |
-| Linux | **控制 / 被控**；Ubuntu 20.04+、glibc 2.31 基线；amd64 / arm64 `.deb` |
-| iOS / iPadOS | **仅控制**；从 [App Store](https://apps.apple.com/app/id6828859211) 安装，商店版系统要求以页面为准；当前源码目标为 iOS 16.0+，也可自行构建签名 |
-| Android | **仅控制**；Android 8.0+，arm64；下载已签名 APK 安装，或自行构建 |
+| Windows | **控制 / 被控**；Windows 10+，x64；`.exe` 安装包与便携包，已使用固定自签名证书签名 |
+| macOS | **控制 / 被控**；macOS 14.0+；按 Intel / Apple Silicon 选择 x64 / arm64 `.pkg`，ad-hoc 签名、未公证 |
+| Linux | **控制 / 被控**；Ubuntu 20.04+、glibc 2.31 基线；amd64 `.deb` |
+| iOS / iPadOS | **仅控制**；未签名 zip，需要自行使用 Xcode 签名安装；本定制版不提供 App Store 版本 |
+| Android | **仅控制**；Android 8.0+，arm64；APK 已使用固定项目密钥签名 |
 | 鸿蒙 PC（开发版） | **控制 / 被控**；API 26，arm64；使用 DevEco 构建并签名 HAP，仍在进行真机验收 |
 | 鸿蒙手机 / 平板（开发版） | **仅控制**；API 20+，arm64；使用 DevEco 构建并签名 HAP，仍在进行真机验收 |
-| Web | **仅控制**；支持 WebRTC 的浏览器；无需在控制端安装客户端 |
-| 终端 CLI（开发版） | **仅控制**；分发目标为 macOS / Linux（x64、arm64）和 Windows（x64）；通过 [npm 安装](#cli-npm) 或从源码构建，使用要求见 [CLI 说明](apps/cli/README.md) |
-| MCP（开发版） | **仅控制**；在 Codex 或 DSH 中操作远端并监看画面；DSH 安装一个插件包，Codex 需 Node.js 22+，见 [安装与使用](apps/mcp/README.md) |
+| 终端 CLI（开发版） | **仅控制**；macOS / Linux（x64、arm64）和 Windows（x64）；从 Release 下载 npm tgz，或从源码构建 |
+| MCP（开发版） | **仅控制**；在 Codex 或 DSH 中操作远端并监看画面；从 Release 下载 tgz，见 [安装与使用](apps/mcp/README.md) |
 
 请按下载页面选择与你的系统和芯片匹配的安装包。开发版功能可能尚未包含在已发布安装包中，具体以对应 Release 说明为准。
 
-- **Linux：** 已有桌面选普通版 `crossdesk-linux-…deb`；需要独立 Xfce 桌面的服务器选 `crossdesk-virtual-desktop-xfce-…deb`。两者选择其一，安装与启动方法见 [使用指南](docs/USER_GUIDE.md#installation) 和 [无头运行](docs/HEADLESS.md)。
-- **macOS：** 首次运行时按提示授予屏幕录制及辅助功能权限；前者用于桌面采集，后者用于远程键鼠输入。[权限说明](docs/USER_GUIDE.md#installation)
-- **iOS：** 优先从 [App Store](https://apps.apple.com/app/id6828859211) 安装；GitHub 的未签名产物仍需自行签名，步骤见 [iOS 构建说明](apps/ios/README.md)。鸿蒙需使用 DevEco 构建并签名，见 [鸿蒙说明](apps/harmony/README.md)。
+- **Linux：** 普通桌面选 `CrossDesk-v<版本>-linux-x64.deb`；需要独立 Xfce 桌面的服务器选 `CrossDesk-v<版本>-linux-x64-virtual-desktop.deb`。两者选择其一，安装与启动方法见 [使用指南](docs/USER_GUIDE.md#installation) 和 [无头运行](docs/HEADLESS.md)。
+- **macOS：** 首次运行时按提示授予屏幕录制及辅助功能权限；前者用于桌面采集，后者用于远程键鼠输入。当前安装包为 ad-hoc 签名且未公证，Gatekeeper 可能要求右键打开。[权限说明](docs/USER_GUIDE.md#installation)
+- **iOS / 鸿蒙：** Release 中的 iOS zip 未签名，需要自行使用 Xcode 签名安装，步骤见 [iOS 构建说明](apps/ios/README.md)；鸿蒙需使用 DevEco 构建并签名，见 [鸿蒙说明](apps/harmony/README.md)。
 
 <a id="build"></a>
 
 ## 构建指南
 
-桌面客户端使用 Xmake 构建。准备 Git、Xmake 3.1.1 或更新版本，并按对应平台安装编译工具链与依赖，然后获取源码及子模块：
+桌面客户端使用 Xmake 构建。准备 Git、Xmake 3.1.1 或更新版本，并按对应平台安装编译工具链与依赖，然后获取本仓库源码及子模块：
 
 ```bash
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
-cd crossdesk
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+cd crossdesk-custom
 ```
+
+默认分支为 `main`。签名材料、发布流程与固定签名密钥说明见 [.github/signing/README.md](.github/signing/README.md)。
 
 - **桌面客户端：** 按 [Windows](docs/BUILD.md#windows)、[macOS](docs/BUILD.md#macos) 或 [Linux](docs/BUILD.md#linux) 的步骤配置、编译和运行；打包、签名与 CI 配置见 [完整构建指南](docs/BUILD.md)。
 - **移动端与鸿蒙：** [iOS / iPadOS](apps/ios/README.md)、[Android](apps/android/README.md)、[鸿蒙手机 / 平板](apps/harmony/README.md)、[鸿蒙 PC](apps/harmony/desktop-port/README.md)。
@@ -87,10 +102,10 @@ cd crossdesk
 ### 通过设备 ID 连接
 
 1. **准备被控电脑。** 安装并运行 CrossDesk，切换至 ID 连接模式，等待显示“已连接服务器”，查看“本桌面”中的本机 ID 和密码。
-2. **发起连接。** 在另一台电脑的 CrossDesk 中输入被控电脑的 9 位 ID，点击“连接”；也可使用原生移动端或 [Web 客户端](https://web.crossdesk.cn/)。
+2. **发起连接。** 在另一台电脑的 CrossDesk 中输入被控电脑的 9 位 ID，点击“连接”；也可使用原生移动端。
 3. **验证密码。** 输入被控电脑当前的连接密码，等待远程画面出现。桌面端可勾选“记住密码”，后续从“近期连接”重连。
 
-使用自建服务器时，两端需要接入同一服务；升级客户端前请先更新服务端。更多连接和密码操作见 [使用指南](docs/USER_GUIDE.md#quick-start)，连接失败、黑屏或无法操作键鼠时见 [常见问题](docs/FAQ.md)。
+本定制版默认服务器为 `crossdesk.mystyan.com:19090`，安装后无需填写；如需切换到其他自建服务，在“设置 → 常规 → 自托管配置”中修改。使用自建服务器时，两端需要接入同一服务；升级客户端前请先更新服务端。更多连接和密码操作见 [使用指南](docs/USER_GUIDE.md#quick-start)，连接失败、黑屏或无法操作键鼠时见 [常见问题](docs/FAQ.md)。
 
 <a id="lan-direct"></a>
 
@@ -206,26 +221,19 @@ ANSI 用字符显示画面，Kitty 可显示像素画面；实际效果取决于
 
 <a id="cli-npm"></a>
 
-### 通过 npm 安装并连接
+### 从 Release 安装
 
-准备 **Node.js 22 或以上**及 npm，从 [@chunkdash/crossdesk-cli](https://www.npmjs.com/package/@chunkdash/crossdesk-cli) 安装。npm 会按操作系统与 CPU 架构选择原生程序，无需安装 Xmake 或 C++ 编译工具链。
+终端 CLI 随本仓库 Release 以 npm tgz 形式发布。准备 **Node.js 22 或以上**及 npm，下载同一版本的统一入口包和平台包后安装：
 
 ```sh
-npm install -g @chunkdash/crossdesk-cli@latest
+npm install -g ./CrossDesk-CLI-v0.2.0-base.tgz ./CrossDesk-CLI-v0.2.0-<platform>.tgz
 crossdesk-cli doctor --json
 crossdesk-cli 123456789
 ```
 
-将 `123456789` 换成被控电脑的 9 位设备 ID，连接时按提示隐藏输入密码。默认只读、静音；`doctor` 仅检查本机环境，不发起连接。更新到最新版时，重新执行上面的 `npm install -g @chunkdash/crossdesk-cli@latest`。
+平台包名：`linux-x64`、`linux-arm64`、`macos-x64`、`macos-arm64`、`windows-x64`。将 `123456789` 换成被控电脑的 9 位设备 ID，连接时按提示隐藏输入密码。默认只读、静音；`doctor` 仅检查本机环境，不发起连接。
 
-无需全局安装时，也可使用 `npx`，首次运行会下载对应平台包：
-
-```sh
-npx @chunkdash/crossdesk-cli@latest doctor --json
-npx @chunkdash/crossdesk-cli@latest 123456789
-```
-
-请安装统一入口 `@chunkdash/crossdesk-cli`，并保留 npm 的可选依赖，不要添加 `--omit=optional`；仅安装平台包不会注册 `crossdesk-cli` 命令。平台运行要求、旧包迁移及故障排查见 [npm 分发说明](apps/cli/docs/npm-distribution.md)。
+本定制仓库不向上游 npm registry 发布 CLI/MCP 包，请使用 Release 附件。平台运行要求与故障排查见 [CLI 说明](apps/cli/README.md)。
 
 ### 常用操作
 
@@ -274,7 +282,7 @@ iOS、Android 和鸿蒙手机或平板的会话悬浮菜单提供 **原生触控
 
 ### iOS / iPadOS
 
-可从 [App Store](https://apps.apple.com/app/id6828859211) 安装原生控制端，支持触控与虚拟鼠标、多显示器、远端音频、文件收发和文本剪贴板。悬浮菜单的“剪贴板”按钮可主动发送本机文本，单次上限为 128 KiB；画面设置可调整受支持的远端显示器分辨率，并记住已确认的选择。iPhone / iPad 当前不能作为被控桌面，应用内更新检查指向 App Store。
+本定制版不提供 App Store 版本。Release 中的 iOS 控制端为未签名 zip，需使用 Xcode 自行签名安装，支持触控与虚拟鼠标、多显示器、远端音频、文件收发和文本剪贴板。悬浮菜单的“剪贴板”按钮可主动发送本机文本，单次上限为 128 KiB；画面设置可调整受支持的远端显示器分辨率，并记住已确认的选择。iPhone / iPad 当前不能作为被控桌面，应用内更新检查仍指向 App Store。
 
 [使用说明](docs/USER_GUIDE.md#ios) · [构建与签名](apps/ios/README.md)
 
@@ -282,7 +290,7 @@ iOS、Android 和鸿蒙手机或平板的会话悬浮菜单提供 **原生触控
 
 ### Android
 
-原生控制端支持触控与外接键鼠、多屏切换、文件收发、文本剪贴板和画面设置。切换应用时优先通过画中画保持会话；不支持画中画时尝试通过后台通知保留连接。悬浮菜单可开关电脑的隐私屏。Android 手机和平板当前不能作为被控端。
+原生控制端支持触控与外接键鼠、多屏切换、文件收发、文本剪贴板和画面设置。APK 使用固定项目密钥签名，可直接覆盖安装后续自定义版本。切换应用时优先通过画中画保持会话；不支持画中画时尝试通过后台通知保留连接。悬浮菜单可开关电脑的隐私屏。Android 手机和平板当前不能作为被控端。
 
 [使用说明](docs/USER_GUIDE.md#android) · [源码构建](apps/android/README.md)
 
@@ -306,9 +314,9 @@ PC 端可控制和被控制，复用桌面界面与桌面墙；手机和平板�
 
 ## 自托管
 
-可自行部署信令与 TURN 中继服务，并在客户端“设置 → 常规 → 自托管配置”中启用。控制端与被控端需要接入同一服务。
+可自行部署信令与 TURN 中继服务，并在客户端“设置 → 常规 → 自托管配置”中启用。控制端与被控端需要接入同一服务。本定制版默认使用 `crossdesk.mystyan.com:19090`，只保留自托管身份，不连接官方公共服务。
 
-[部署指南](docs/SELF_HOSTING.md) · [客户端配置](docs/USER_GUIDE.md#self-hosting) · [服务端源码](https://github.com/kunkundi/crossdesk-server) · [Web 客户端部署](https://github.com/kunkundi/crossdesk-web-client)
+[部署指南](docs/SELF_HOSTING.md) · [客户端配置](docs/USER_GUIDE.md#self-hosting) · [服务端源码](https://github.com/kunkundi/crossdesk-server)
 
 <a id="development"></a>
 
@@ -322,21 +330,22 @@ PC 端可控制和被控制，复用桌面界面与桌面墙；手机和平板�
 - [架构与集成](docs/README.md#构建与集成)：GUI 和连接架构、CLI / MCP 接口、各平台适配。
 - [版本与发布](docs/VERSIONING.md)：组件版本同步、发布编号及更新清单。
 
-遇到问题时，可在桌面端主菜单打开 **反馈与建议**，导出诊断日志，并 [提交问题](https://github.com/kunkundi/crossdesk/issues)。请附上两端系统、客户端版本、连接方式、报错及复现步骤；分享前检查日志和截图中的私人信息。详见 [反馈与诊断日志](docs/USER_GUIDE.md#feedback)。
+遇到问题时，可在桌面端主菜单打开 **反馈与建议**，导出诊断日志，并 [提交问题](https://github.com/Mystyan/crossdesk-custom/issues)。请附上两端系统、客户端版本、连接方式、报错及复现步骤；分享前检查日志和截图中的私人信息。详见 [反馈与诊断日志](docs/USER_GUIDE.md#feedback)。
 
 ## 致谢与许可
 
-感谢 [HelloGitHub](https://hellogithub.com/)、[阮一峰的科技爱好者周刊](https://github.com/ruanyf/weekly) 与 [LinuxDo](https://linux.do) 社区的推荐、交流与支持。
+本项目基于 [CrossDesk](https://github.com/kunkundi/crossdesk)（作者 JUNKUN DI）与 [MiniRTC](https://github.com/kunkundi/minirtc)，感谢上游作者及社区的工作。
 
 Copyright (c) 2026 JUNKUN DI.
 
 CrossDesk 使用 [GPL-3.0-only](LICENSE) 许可。隐私说明见 [隐私政策](PRIVACY.md#中文)。
 
-### Code signing policy
+<a id="signing"></a>
 
-CrossDesk 使用 SignPath.io 为本仓库构建的官方 Windows 发布包提供代码签名。
+## 签名说明
 
-**Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).**
-
-- **Committers and reviewers（代码提交与审核）：** [kunkundi](https://github.com/kunkundi)
-- **Approvers（签名审批）：** [kunkundi](https://github.com/kunkundi)
+- **Windows：** 安装包与可执行文件使用固定自签名证书签名；Release 附带 `CrossDesk-Custom-CodeSigning.cer`。导入到“受信任的根证书颁发机构/受信任的发布者”后不再显示未知发布者。
+- **Android：** Release APK 使用固定项目密钥签名，后续自定义版本可直接覆盖安装。
+- **macOS：** 当前为 ad-hoc 签名且未公证；要消除 Gatekeeper 提示需要 Apple Developer ID 证书与公证。
+- **iOS / 鸿蒙：** 需要 Apple / 华为开发者证书，无法由 CI 自行生成。
+- **安全提示：** 签名材料位于公开仓库 `.github/signing/`，仅用于保证版本一致和可覆盖安装，不作为安全隔离。正式分发前建议迁移到 Actions Secrets。详见 [签名材料说明](.github/signing/README.md)。

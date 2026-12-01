@@ -20,7 +20,7 @@ The HarmonyOS Slint desktop port compiles the shared desktop UI and application 
 Install Visual Studio 2022 with the **Desktop development with C++** workload, Windows SDK, and **C++ Clang Compiler for Windows** component, plus Xmake. Windows x64 builds use clang-cl for libyuv to enable SIMD conversion and scaling; the application still uses MSVC. In a developer PowerShell, run:
 
 ```powershell
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 xmake f -c -p windows -a x64 -m release --CROSSDESK_VERSION=1.4.3 --USE_CUDA=false -y
 xmake b -vy crossdesk
@@ -42,7 +42,7 @@ See the [Windows packaging script](../apps/desktop/scripts/windows/pkg_x64.ps1) 
 Install Xcode and its command-line tools, plus Xmake, then run:
 
 ```bash
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 xmake f -c -m release --target_minver=14.0 --CROSSDESK_VERSION=1.4.3 --USE_CUDA=false -y
 xmake b -vy crossdesk
@@ -156,7 +156,7 @@ below selects it explicitly.
 Clone the submodules and build a release binary:
 
 ```bash
-git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
+git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 
 # Run this when the repository has already been cloned
@@ -213,7 +213,7 @@ enabled at build time) when it is unavailable.
 --USE_DRM=true/false: Enable DRM capture on Linux, disabled by default
 --CROSSDESK_PORTABLE=true/false: Build the portable variant, disabled by default
 --CROSSDESK_VERSION=xxx: Set the CrossDesk version
---CROSSDESK_UPDATE_PUBLIC_KEY=xxx: Optional Ed25519 update verification key, 64 lowercase hex characters; empty by default, disabling in-app update installation
+--CROSSDESK_UPDATE_PUBLIC_KEY=xxx: Ed25519 key for the upstream signed-update lane; leave empty for this custom build
 --MINIRTC_ENABLE_AOM=true/false: Build the optional libaom backend, disabled by default. AV1 software fallback uses SVT-AV1 and dav1d.
 
 # Example
@@ -228,20 +228,11 @@ xmake r crossdesk
 
 <a id="update-public-key"></a>
 
-### Update public key (optional)
+### Updates and signing (custom build)
 
-`CROSSDESK_UPDATE_PUBLIC_KEY` is embedded in the desktop client at build time to verify Ed25519 signatures on update manifests. Your own builds can omit it: the app still builds, runs, and checks for new versions, but only offers manual downloads without in-app update installation.
+The desktop client of this custom build checks `version.json` from the latest release of this repository, downloads the matching installer, verifies the published SHA-256, and then launches the system installer. It does not require an Ed25519 manifest signature, so leave `CROSSDESK_UPDATE_PUBLIC_KEY` empty for these builds.
 
-For in-app update installation, add this option to your platform's `xmake f` configuration command before building. For example, after configuring the platform, run the following with the placeholder replaced by your actual public key:
-
-```sh
-xmake f --CROSSDESK_UPDATE_PUBLIC_KEY="<64 lowercase hex characters>"
-xmake b crossdesk
-```
-
-You can also set the environment variable with the same name before building; the Xmake configuration value takes precedence. The value must encode a 32-byte Ed25519 public key as 64 lowercase hexadecimal characters. A nonempty value with an invalid format fails build configuration. Update manifests must be signed with the matching private key, and the installation must meet the other updater requirements, including a supported installation location. Portable builds always use manual downloads.
-
-GitHub Actions reads `CROSSDESK_UPDATE_PUBLIC_KEY` from repository variables. The matching private key is needed only when signing release manifests. See [updater build and release](UPDATER.md#升级器构建与发布) for key generation, manifest signing, and installation requirements.
+`CROSSDESK_UPDATE_PUBLIC_KEY` is kept only for the upstream signed-update lane; this repository publishes no signed envelopes. See [.github/signing/README.md](../.github/signing/README.md) for the fixed build signing material, Windows self-signed certificate and Android key, and [publish-build.yml](../.github/workflows/publish-build.yml) for release automation.
 
 <a id="build-without-cuda"></a>
 
