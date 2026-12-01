@@ -11,6 +11,7 @@ on:
       - "!android-v*"
       - "!cli-v*"
       - "!mcp-v*"
+      - "!custom-v*"
   workflow_dispatch:
     inputs:
       desktop_version:
