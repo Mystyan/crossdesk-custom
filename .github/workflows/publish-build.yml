@@ -88,6 +88,21 @@ jobs:
           done
           find staging -type f -printf '%P  %s bytes\n' | sort
 
+      - name: Download reused release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -f release-request.json ]] || exit 0
+          reuse_from="$(jq -r '.reuse_from // empty' release-request.json)"
+          [[ -n "${reuse_from}" ]] || exit 0
+          mkdir -p release
+          while IFS= read -r asset; do
+            [[ -n "${asset}" ]] || continue
+            echo "Reusing ${asset} from ${reuse_from}"
+            gh release download "${reuse_from}" --repo "${GITHUB_REPOSITORY}" \
+              --pattern "${asset}" --dir release --clobber
+          done < <(jq -r '.reuse_assets[]?' release-request.json)
+
       - name: Stage release assets and generate metadata
         env:
           TAG: ${{ steps.request.outputs.tag }}

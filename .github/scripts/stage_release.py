@@ -92,18 +92,31 @@ def stage(staging, output, repo_root, tag, release_json, repository):
     for target, name in PLATFORM_NAMES.items():
         platform = platforms[target]
         package = platform["packageName"].lstrip("@").replace("/", "-")
-        copy(require(staging.rglob(f"{package}-{cli['version']}.tgz"),
-                     f"CLI {target}"), output,
-             f"CrossDesk-CLI-v{cli['version']}-{name}.tgz")
-        copy(require(staging.rglob(f"crossdesk-mcp-{target}/*.tgz"),
-                     f"MCP {target}"), output,
-             f"CrossDesk-MCP-v{mcp['version']}-{name}.tgz")
+        cli_name = f"CrossDesk-CLI-v{cli['version']}-{name}.tgz"
+        if (output / cli_name).exists():
+            print(f"reuse {cli_name}")
+        else:
+            copy(require(staging.rglob(f"{package}-{cli['version']}.tgz"),
+                         f"CLI {target}"), output, cli_name)
+        mcp_name = f"CrossDesk-MCP-v{mcp['version']}-{name}.tgz"
+        if (output / mcp_name).exists():
+            print(f"reuse {mcp_name}")
+        else:
+            copy(require(staging.rglob(f"crossdesk-mcp-{target}/*.tgz"),
+                         f"MCP {target}"), output, mcp_name)
 
-    copy(require(staging.rglob(f"chunkdash-crossdesk-cli-{cli['version']}.tgz"),
-                 "CLI entry package"), output,
-         f"CrossDesk-CLI-v{cli['version']}-base.tgz")
-    copy(require(staging.rglob("mcp-package/*.tgz"), "MCP entry package"),
-         output, f"CrossDesk-MCP-v{mcp['version']}-base.tgz")
+    cli_base = f"CrossDesk-CLI-v{cli['version']}-base.tgz"
+    if (output / cli_base).exists():
+        print(f"reuse {cli_base}")
+    else:
+        copy(require(staging.rglob(f"chunkdash-crossdesk-cli-{cli['version']}.tgz"),
+                     "CLI entry package"), output, cli_base)
+    mcp_base = f"CrossDesk-MCP-v{mcp['version']}-base.tgz"
+    if (output / mcp_base).exists():
+        print(f"reuse {mcp_base}")
+    else:
+        copy(require(staging.rglob("mcp-package/*.tgz"), "MCP entry package"),
+             output, mcp_base)
     copy(repo_root / ".github/signing/windows/crossdesk-custom.cer", output,
          "CrossDesk-Custom-CodeSigning.cer")
 
