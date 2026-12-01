@@ -91,6 +91,8 @@ jobs:
             VERSION_NUM="v${VERSION_BASE}-${BUILD_DATE}"
           fi
 
+          echo "IOS_PATCH_NUMBER=${PATCH_NUMBER}" >> "${GITHUB_ENV}"
+          echo "IOS_BUILD_DATE=${BUILD_DATE}" >> "${GITHUB_ENV}"
           echo "VERSION_NUM=${VERSION_NUM}" >> "${GITHUB_ENV}"
           echo "VERSION_NUM=${VERSION_NUM}"
 
@@ -140,8 +142,13 @@ jobs:
               -destination 'generic/platform=iOS' \
               -showBuildSettings CODE_SIGNING_ALLOWED=NO | \
               awk '$1 == "MARKETING_VERSION" && $2 == "=" { print $3 }')"
-            # Keep any hotfix/date suffix already resolved by the branch build.
-            VERSION_NUM="v${IOS_VERSION_BASE}-${VERSION_NUM#v${IOS_VERSION_BASE}-}"
+            # Branch names are not versions. Rebuild the combined release label
+            # from the app version, patch input and the shared build date.
+            if [[ "${IOS_PATCH_NUMBER:-0}" != "0" ]]; then
+              VERSION_NUM="v${IOS_VERSION_BASE}-${IOS_PATCH_NUMBER}-${IOS_BUILD_DATE}"
+            else
+              VERSION_NUM="v${IOS_VERSION_BASE}-${IOS_BUILD_DATE}"
+            fi
           fi
           if [[ ! "${IOS_VERSION_BASE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Invalid iOS marketing version: ${IOS_VERSION_BASE}" >&2
