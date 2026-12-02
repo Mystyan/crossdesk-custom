@@ -1,8 +1,8 @@
-name: Android patch 6 only
+name: Android patch 7 only
 
 on:
   push:
-    branches: ["ci/android-6"]
+    branches: ["ci/android-7"]
 
 permissions:
   contents: read
@@ -11,4 +11,4 @@ jobs:
   android:
     uses: ./.github/workflows/build-android.yml
     with:
-      patch: "6"
+      patch: "7"

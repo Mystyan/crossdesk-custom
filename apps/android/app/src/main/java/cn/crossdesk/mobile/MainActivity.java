@@ -74,7 +74,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private final android.net.ConnectivityManager.NetworkCallback signalingNetwork =
         new android.net.ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(android.net.Network network) {
-                runOnUiThread(() -> verifySignaling());
+                runOnUiThread(() -> {
+                    verifySignaling();
+                    if (session != null && ready) session.onNetworkChanged();
+                });
+            }
+            @Override public void onLost(android.net.Network network) {
+                runOnUiThread(() -> { if (session != null && ready) session.onNetworkChanged(); });
             }
         };
     private void verifySignaling() {

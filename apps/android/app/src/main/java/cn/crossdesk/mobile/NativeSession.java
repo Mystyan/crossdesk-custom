@@ -59,6 +59,7 @@ final class NativeSession implements AutoCloseable {
     private boolean remoteUnresponsive;
     private volatile int codecMode;
     private volatile boolean codecFallbackTried;
+    private volatile long lastNetworkChangeAt;
     private boolean ticksStarted;
     private String controllerIdentity = "";
     private volatile long connectedAt, lastVideoFrameAt, lastAudioAt;
@@ -211,9 +212,7 @@ final class NativeSession implements AutoCloseable {
         joining = true;
         if (!nConnect(handle, deviceId, remote, password, expectedKey, savedCredential, codecMode)) fail(L10n.tr("无法发起远程连接"));
     }
-    private void restartWithFallback() {
-        if (closed || handle == 0 || codecMode != 0) return;
-        codecMode = 1;
+    private void reconnect() {
         connected = false; joining = false; started = false;
         main.removeCallbacks(timeout);
         main.removeCallbacks(videoWatchdog);
@@ -221,6 +220,20 @@ final class NativeSession implements AutoCloseable {
         if (handle != 0) { nDestroy(handle); handle = 0; }
         start();
         if (!direct && !controllerIdentity.isEmpty()) execute(() -> join(controllerIdentity));
+    }
+    private void restartWithFallback() {
+        if (closed || handle == 0 || codecMode != 0) return;
+        codecMode = 1;
+        reconnect();
+    }
+    void onNetworkChanged() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastNetworkChangeAt < 2000) return;
+        lastNetworkChangeAt = now;
+        execute(() -> {
+            if (closed || handle == 0 || remote.isEmpty() || !connected) return;
+            reconnect();
+        });
     }
     // Called on arbitrary native callback threads; borrowed payloads were copied by JNI.
     @SuppressWarnings("unused") private void onNativeEvent(int type, byte[] bytes) {
