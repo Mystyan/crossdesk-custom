@@ -6,7 +6,6 @@ on:
       - ci/linux-build-image
     paths:
       - .dockerignore
-      - .gitmodules
       - .github/workflows/build-linux-image.yml
       - docker/linux-build/**
       - xmake.lua
