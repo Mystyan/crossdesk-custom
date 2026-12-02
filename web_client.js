@@ -1,5 +1,5 @@
 // Update this and the asset cache keys with: node scripts/set-version.js <version>
-const WEB_CLIENT_VERSION = "2026.12.02.2";
+const WEB_CLIENT_VERSION = "2026.12.02.3";
 
 const elements = {
   clientVersion: document.getElementById("client-version"),
@@ -1268,8 +1268,7 @@ function stopHeartbeat() {
 
 function sendLogin() {
   sendSignaling(
-    { type: "login", user_id: loginIdentity || CONFIG.clientTag, session_resume_version: 1, heartbeat_version: 1, heartbeat_profile: "web", join_delivery_version: 1,
-      ice_config_version: 1, capability_version: 1, client_capabilities: { turn_tls: 1 } },
+    { type: "login", user_id: loginIdentity || CONFIG.clientTag, session_resume_version: 1, heartbeat_version: 1, heartbeat_profile: "web", join_delivery_version: 1 },
     {
       label: "login",
       onFailure: () => {
