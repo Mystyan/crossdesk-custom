@@ -279,6 +279,7 @@
       const finite = (value, suffix) => Number.isFinite(value) ? `${Math.round(value)}${suffix}` : "—";
       const values = {
         resolution: stats?.width && stats.height ? `${stats.width} × ${stats.height}` : "—",
+        codec: stats?.codec || "—",
         fps: finite(stats?.fps, " fps"),
         bitrate: Number.isFinite(stats?.received_bps) ? `${(stats.received_bps / 1000000).toFixed(2)} Mbps` : "—",
         loss: stats?.packets > 0 ? `${(stats.lost / stats.packets * 100).toFixed(1)}%` : "—",

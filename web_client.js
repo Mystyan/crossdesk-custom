@@ -1,5 +1,5 @@
 // Update this and the asset cache keys with: node scripts/set-version.js <version>
-const WEB_CLIENT_VERSION = "2026.12.02.3";
+const WEB_CLIENT_VERSION = "2026.12.03.1";
 
 const elements = {
   clientVersion: document.getElementById("client-version"),
@@ -7,6 +7,7 @@ const elements = {
   connectionForm: document.getElementById("connection-form"),
   transmissionIdInput: document.getElementById("transmission-id"),
   transmissionPwdInput: document.getElementById("transmission-pwd"),
+  videoCodecSelect: document.getElementById("video-codec"),
   connectionFeedback: document.getElementById("connection-feedback"),
   displaySelect: document.getElementById("display-id"),
   connectBtn: document.getElementById("connect"),
@@ -53,9 +54,8 @@ const DEFAULT_CONFIG = {
 const CONFIG = Object.assign({}, DEFAULT_CONFIG, window.CROSSDESK_CONFIG || {});
 
 const control = window.CrossDeskControl;
-const turnCredentials = window.CrossDeskTurnCredentials;
+const iceConfig = window.CrossDeskTurnCredentials;
 let pc = null;
-let dynamicTurnCredentials = null;
 let clientId = "000000";
 let isLoggedIn = false;
 let websocket = null;
@@ -547,6 +547,7 @@ class BrowserQosSession {
       let frozen = false, sampled = false, rttMs = 0;
       let receivedBps = 0;
       let width = 0, height = 0;
+      let codecId = null;
       const displayedTrack = elements.video?.srcObject?.getVideoTracks?.()[0]?.id;
       stats.forEach((report) => {
         if (report.type !== "inbound-rtp" ||
@@ -575,6 +576,7 @@ class BrowserQosSession {
         // decoded by the browser. It must not be mistaken for a frozen screen.
         if (displayedTrack && report.trackIdentifier &&
             report.trackIdentifier !== displayedTrack) return;
+        codecId = report.codecId || codecId;
         width = report.frameWidth || width;
         height = report.frameHeight || height;
         const frames = delta("framesDecoded");
@@ -596,13 +598,14 @@ class BrowserQosSession {
       const remote = pair ? stats.get(pair.remoteCandidateId) : null;
       const local = pair ? stats.get(pair.localCandidateId) : null;
       const route = selectedRoute(local, remote);
+      const codec = videoCodecLabelForMime(codecId ? stats.get(codecId)?.mimeType : "");
       // ICE's candidate protocol can be UDP even when TURN uses TCP/TLS.
       // Only the local relay candidate exposes that browser-to-TURN transport.
       const relayProtocol = local?.candidateType === "relay" ? local.relayProtocol : undefined;
       const report = { type: "web_qos", version: 1, sequence: ++this.sequence,
         packets, lost, rtt_ms: rttMs, jitter_ms: jitterMs,
         received_bps: Math.round(receivedBps),
-        decode_ms: decodeMs, fps, frozen, width, height,
+        decode_ms: decodeMs, fps, frozen, width, height, codec,
         route, relay_protocol: relayProtocol || "unknown" };
       // Local network diagnostics also work with hosts without the QoS extension.
       if (channel?.readyState === "open" && channel.bufferedAmount <= 4096) {
@@ -776,46 +779,130 @@ function getIceServers() {
   // A negotiated list is authoritative, including an intentionally empty list.
   // Its freshness is checked before creating the peer, not during an active call.
   if (connectionSession?.iceConfig) return connectionSession.iceConfig.iceServers;
-  const configuredServers = Array.isArray(CONFIG.iceServers)
-    ? CONFIG.iceServers.slice()
-    : [];
-
-  if (!dynamicTurnCredentials) return configuredServers;
-  if (dynamicTurnCredentials.expiresAt <= Math.floor(Date.now() / 1000)) {
-    dynamicTurnCredentials = null;
-    return configuredServers;
-  }
-
-  configuredServers.push(dynamicTurnCredentials.iceServer);
-  return configuredServers;
+  return Array.isArray(CONFIG.iceServers) ? CONFIG.iceServers.slice() : [];
 }
 
-function applyDynamicTurnCredentials(message) {
-  if (!Object.prototype.hasOwnProperty.call(message, "turn")) return false;
-  if (!turnCredentials?.parseTurnCredentials) {
-    console.error("[CrossDesk] TURN credential helper is unavailable");
-    return false;
+// The controlled peer advertises every codec it can encode, highest first.
+// The web controller answers that offer, so it picks the highest common codec
+// by default and can force one specific format through the answer.
+const VIDEO_CODEC_STORAGE_KEY = "crossdesk.web.videoCodec";
+const VIDEO_CODEC_MIME = { h264: "video/h264", h265: "video/h265", av1: "video/av1" };
+const VIDEO_CODEC_RANK = { h264: 1, h265: 2, av1: 3 };
+const VIDEO_CODEC_BY_ENCODING = { H264: "h264", H265: "h265", HEVC: "h265", AV1: "av1" };
+
+function readVideoCodecPreference() {
+  try {
+    const value = window.localStorage?.getItem(VIDEO_CODEC_STORAGE_KEY);
+    return Object.prototype.hasOwnProperty.call(VIDEO_CODEC_MIME, value) ? value : "auto";
+  } catch (err) {
+    return "auto";
   }
+}
 
-  const parsed = turnCredentials.parseTurnCredentials(message.turn);
-  if (!parsed) {
-    console.warn("[CrossDesk] Ignore malformed or expired dynamic TURN credentials");
-    return false;
+function writeVideoCodecPreference(value) {
+  try {
+    if (Object.prototype.hasOwnProperty.call(VIDEO_CODEC_MIME, value)) {
+      window.localStorage?.setItem(VIDEO_CODEC_STORAGE_KEY, value);
+    } else {
+      window.localStorage?.removeItem(VIDEO_CODEC_STORAGE_KEY);
+    }
+  } catch (err) {}
+}
+
+function browserVideoCodecCapabilities() {
+  try {
+    const capabilities = globalThis.RTCRtpReceiver?.getCapabilities?.("video");
+    const codecs = Array.isArray(capabilities?.codecs) ? capabilities.codecs : [];
+    return {
+      codecs,
+      mimes: new Set(codecs.map(codec => String(codec.mimeType || "").toLowerCase())),
+    };
+  } catch (err) {
+    return { codecs: [], mimes: new Set() };
   }
+}
 
-  dynamicTurnCredentials = parsed;
+function parseVideoCodecPayloads(sdp) {
+  const lines = String(sdp || "").split(/\r?\n/);
+  let inVideo = false;
+  let payloadOrder = [];
+  const encodingByPt = new Map();
+  for (const line of lines) {
+    if (line.startsWith("m=")) {
+      inVideo = line.startsWith("m=video ");
+      if (inVideo) {
+        const fields = line.trim().split(/\s+/);
+        payloadOrder = fields.slice(3).map(Number).filter(Number.isInteger);
+      }
+      continue;
+    }
+    if (!inVideo) continue;
+    const mapping = /^a=rtpmap:(\d+)\s+([A-Za-z0-9-]+)\/90000/.exec(line);
+    if (mapping) encodingByPt.set(Number(mapping[1]), mapping[2].toUpperCase());
+  }
+  return { payloadOrder, encodingByPt };
+}
 
-  // setConfiguration only affects subsequent candidate gathering/ICE restarts;
-  // it does not interrupt an already established relay allocation.
-  if (pc && pc.signalingState !== "closed") {
+function resolveVideoCodecSelection(sdp) {
+  const preference = readVideoCodecPreference();
+  const { payloadOrder, encodingByPt } = parseVideoCodecPayloads(sdp);
+  const supported = browserVideoCodecCapabilities();
+  const candidates = [];
+  for (const pt of payloadOrder) {
+    const key = VIDEO_CODEC_BY_ENCODING[encodingByPt.get(pt)];
+    if (!key || !supported.mimes.has(VIDEO_CODEC_MIME[key])) continue;
+    candidates.push({ key, pt });
+  }
+  if (!candidates.length) return null;
+  if (preference !== "auto") {
+    const forced = candidates.find(candidate => candidate.key === preference);
+    if (forced) return { ...forced, forced: true, preference, unsupported: false };
+  }
+  const best = candidates.reduce((current, candidate) =>
+    VIDEO_CODEC_RANK[candidate.key] > VIDEO_CODEC_RANK[current.key] ? candidate : current);
+  return {
+    ...best, forced: false, preference,
+    unsupported: preference !== "auto" && !candidates.some(candidate => candidate.key === preference),
+  };
+}
+
+function applyVideoCodecPreferences(peer, selection) {
+  if (!selection || typeof peer.getTransceivers !== "function") return;
+  const capabilities = browserVideoCodecCapabilities();
+  if (!capabilities.codecs.length) return;
+  const preferredMime = VIDEO_CODEC_MIME[selection.key];
+  const preferred = capabilities.codecs.filter(codec =>
+    String(codec.mimeType || "").toLowerCase() === preferredMime);
+  if (!preferred.length) return;
+  const ordered = [...preferred, ...capabilities.codecs.filter(codec =>
+    String(codec.mimeType || "").toLowerCase() !== preferredMime)];
+  for (const transceiver of peer.getTransceivers()) {
+    if (transceiver?.receiver?.track?.kind !== "video") continue;
     try {
-      pc.setConfiguration({ iceServers: getIceServers() });
+      transceiver.setCodecPreferences(ordered);
     } catch (err) {
-      console.warn("[CrossDesk] Failed to update active peer TURN configuration", err);
+      console.warn("[CrossDesk] Unable to reorder video codecs", err);
     }
   }
+}
 
-  return true;
+function withForcedVideoCodec(sdp, pt) {
+  if (!Number.isInteger(pt)) return sdp;
+  const lines = String(sdp || "").split(/\r?\n/);
+  const videoLine = lines.findIndex(line => line.startsWith("m=video "));
+  if (videoLine < 0) return sdp;
+  const attribute = `a=x-minirtc-video-force:${pt}`;
+  if (lines.includes(attribute)) return sdp;
+  lines.splice(videoLine + 1, 0, attribute);
+  return lines.join("\r\n");
+}
+
+function videoCodecLabelForMime(mime) {
+  const value = String(mime || "").toLowerCase();
+  if (value.includes("av1")) return "AV1";
+  if (value.includes("h265") || value.includes("hevc")) return "H.265";
+  if (value.includes("h264")) return "H.264";
+  return "";
 }
 
 function parseSignalingMessage(rawData) {
@@ -947,7 +1034,6 @@ function connectSignaling(isReconnect = false) {
   isLoggedIn = false;
   joinDeliveryEnabled = false;
   clientId = "000000";
-  dynamicTurnCredentials = null;
   if (connectHintTimer) {
     clearTimeout(connectHintTimer);
     connectHintTimer = null;
@@ -1118,9 +1204,7 @@ function handleSignalingMessage(message) {
       !isCurrentSessionMessage(message)) return;
 
   // login, user_join_transmission, and offer may all carry a freshly issued
-  // credential. Applying it here guarantees offer handling sees it first.
-  applyDynamicTurnCredentials(message);
-
+  // ICE configuration. Read it from the offer message below.
   switch (message.type) {
     case "session_ticket":
       if (["transmission_id", "host_id", "guest_id", "token"].every(key =>
@@ -1207,7 +1291,7 @@ function handleSignalingMessage(message) {
       }
       connectionSession.iceConfig = null;
       if (Object.prototype.hasOwnProperty.call(message, "ice")) {
-        const config = turnCredentials?.parseIceConfiguration?.(message.ice);
+        const config = iceConfig?.parseIceConfiguration?.(message.ice);
         if (!config) {
           failConnection("连接配置无效或已过期，请重试");
           break;
@@ -1219,14 +1303,6 @@ function handleSignalingMessage(message) {
       } catch (err) {
         console.error("Failed to create peer connection", err.name);
         failConnection("连接失败，请检查连接配置后重试");
-      }
-      break;
-    case "turn_credentials":
-      if (message.status !== "success") {
-        console.warn(
-          "[CrossDesk] Failed to refresh dynamic TURN credentials:",
-          message.reason || "Unknown error"
-        );
       }
       break;
     case "new_candidate_mid":
@@ -1303,6 +1379,11 @@ function handleOffer(offer, routeGeneration) {
   peer.crossdeskRouteGeneration = typeof routeGeneration === "string" && /^[0-9a-f]{32}$/.test(routeGeneration)
     ? routeGeneration : null;
   peer.crossdeskRemoteUfrags = remoteUfrags;
+  const codecSelection = resolveVideoCodecSelection(offer.sdp);
+  peer.crossdeskCodecSelection = codecSelection;
+  if (codecSelection?.unsupported && elements.connectingMessageText) {
+    elements.connectingMessageText.textContent = "被控端或浏览器不支持所选编码，已自动选择";
+  }
   peer.crossdeskQos.start();
   peer.setRemoteDescription(offer)
     .then(() => {
@@ -1310,6 +1391,7 @@ function handleOffer(offer, routeGeneration) {
       peer.crossdeskRemoteDescriptionReady = true;
       peer.crossdeskIceDiagnostics.event("remote_description");
       flushRemoteIceCandidates(peer);
+      applyVideoCodecPreferences(peer, codecSelection);
       return sendAnswer(peer);
     })
     .catch((err) => {
@@ -1587,8 +1669,12 @@ function bindDataChannel(channel, peer) {
 }
 
 async function sendAnswer(peer) {
-  const answer = await peer.createAnswer();
+  let answer = await peer.createAnswer();
   if (!isConnectionSessionActive || peer !== pc) return;
+  const selection = peer.crossdeskCodecSelection;
+  if (selection?.forced) {
+    answer = { type: answer.type, sdp: withForcedVideoCodec(answer.sdp, selection.pt) };
+  }
   await peer.setLocalDescription(answer);
   if (!isConnectionSessionActive || peer !== pc) return;
 
@@ -1932,6 +2018,14 @@ if (elements.transmissionIdInput && elements.transmissionPwdInput) {
     if (getNormalizedTransmissionPwd().length === 6) return;
     elements.transmissionPwdInput.setAttribute("aria-invalid", "true");
     setConnectionFeedback("请输入 6 位密码", "error");
+  });
+}
+
+if (elements.videoCodecSelect) {
+  elements.videoCodecSelect.value = readVideoCodecPreference();
+  elements.videoCodecSelect.addEventListener("change", () => {
+    writeVideoCodecPreference(elements.videoCodecSelect.value);
+    setConnectionFeedback();
   });
 }
 
