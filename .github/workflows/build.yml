@@ -52,7 +52,7 @@ jobs:
         id: version
         shell: bash
         env:
-          PATCH_NUMBER: ${{ inputs.patch || '0' }}
+          PATCH_NUMBER: '6'
         run: |
           VERSION_REF="${GITHUB_REF##*/}"
           if [[ "${GITHUB_REF}" == refs/heads/* ]]; then
@@ -283,7 +283,7 @@ jobs:
     name: Build iOS
     uses: ./.github/workflows/build-ios.yml
     with:
-      patch: ${{ inputs.patch || '0' }}
+      patch: '6'
     permissions:
       contents: read
 
@@ -292,7 +292,7 @@ jobs:
     name: Build Android
     uses: ./.github/workflows/build-android.yml
     with:
-      patch: ${{ inputs.patch || '0' }}
+      patch: '6'
     permissions:
       contents: read
 

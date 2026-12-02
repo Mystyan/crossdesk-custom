@@ -301,7 +301,11 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   std::snprintf(p.signal_server_ip, sizeof(p.signal_server_ip), "%s", s->host.c_str());
   std::snprintf(p.log_path, sizeof(p.log_path), "%s", s->log_path.c_str());
   p.signal_server_port = s->port;
-  p.hardware_acceleration = true;
+  // Some Android MediaCodec HEVC decoders accept configuration but never
+  // produce frames, and MiniRTC has no software H.265 fallback. Controllers
+  // therefore use software H.264 until the H.265 path is validated; host
+  // sessions keep hardware acceleration.
+  p.hardware_acceleration = !controller;
   // MediaCodec returns retained Surface buffers; software fallback returns
   // pooled CPU NV12 with the same ownership contract.
   p.native_video_output = controller;
