@@ -1805,12 +1805,13 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_save_remote_previews(config_center_->IsSaveRemotePreviews());
   main->set_desktop_realtime_rate_control(config_center_->IsDesktopRealtimeRateControlEnabled());
   main->set_video_codec_index(static_cast<int>(config_center_->GetVideoCodecMode()));
-  slint::SharedVector<slint::SharedString> codec_options;
-  codec_options.push_back(
+  auto codec_options =
+      std::make_shared<slint::VectorModel<slint::SharedString>>();
+  codec_options->push_back(
       UiText(localization::codec_auto_best[localization_language_index_]));
-  codec_options.push_back(UiText("H.264"));
-  codec_options.push_back(UiText("H.265"));
-  codec_options.push_back(UiText(localization::av1[localization_language_index_]));
+  codec_options->push_back(UiText("H.264"));
+  codec_options->push_back(UiText("H.265"));
+  codec_options->push_back(UiText(localization::av1[localization_language_index_]));
   main->set_video_codec_options(codec_options);
   main->set_pause_video_when_minimized(config_center_->IsPauseVideoWhenMinimized());
   main->set_privacy_on_connect_enabled(
