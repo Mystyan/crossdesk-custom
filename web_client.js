@@ -1,5 +1,5 @@
 // Update this and the asset cache keys with: node scripts/set-version.js <version>
-const WEB_CLIENT_VERSION = "2026.11.18.1";
+const WEB_CLIENT_VERSION = "2026.12.02.1";
 
 const elements = {
   clientVersion: document.getElementById("client-version"),
@@ -35,9 +35,9 @@ for (const label of [elements.clientVersion, elements.connectedClientVersion]) {
 
 // Config section (can be overridden by setting window.CROSSDESK_CONFIG before this script runs)
 const DEFAULT_CONFIG = {
-  signalingUrl: "wss://api.crossdesk.cn:9099",
+  signalingUrl: "wss://crossdesk.mystyan.com:19090",
   iceServers: [
-    { urls: ["stun:api.crossdesk.cn:3478"] },
+    { urls: ["stun:crossdesk.mystyan.com:3478"] },
   ],
   heartbeatIntervalMs: 3000,
   heartbeatTimeoutMs: 10000,
@@ -62,6 +62,8 @@ let websocket = null;
 let heartbeatTimer = null;
 let reconnectTimer = null;
 let reconnectAttempt = 0;
+let loginRejected = false;
+let retryAfterMs = 0;
 let loginIdentity = null;
 let sessionTicket = null;
 
@@ -73,10 +75,40 @@ function reportSession() {
       !["connected", "completed", "failed", "closed"].includes(pc.iceConnectionState)) return;
   const alive = isConnectionSessionActive && pc &&
     (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed");
-  sendSignaling({...sessionTicket, type: "session_report", alive: Boolean(alive)},
+  const route = pc?.crossdeskIceDiagnostics?.state.route;
+  const observation = alive && pc.crossdeskRouteGeneration && (route === "direct" || route === "relay")
+    ? {route_generation: pc.crossdeskRouteGeneration, route} : {};
+  sendSignaling({...sessionTicket, ...observation, type: "session_report", alive: Boolean(alive)},
     {label: "session_report", suppressWarning: true});
 }
+function signalingClock() { return globalThis.performance?.now() ?? Date.now(); }
 let lastPongAt = Date.now();
+let serverHeartbeat = false;
+let joinDeliveryEnabled = false;
+let verificationTimer = null;
+let verificationId = 0;
+
+function verifySignaling() {
+  if (signalingConnectionState === SignalingConnectionState.disconnected && !loginRejected && !reconnectTimer) {
+    retrySignalingNow();
+    return;
+  }
+  if (!serverHeartbeat || !isLoggedIn || verificationTimer !== null) return;
+  const nonce = String(++verificationId);
+  verificationTimer = setTimeout(() => {
+    verificationTimer = null;
+    triggerReconnect("verification_timeout");
+  }, 15000);
+  sendSignaling({ type: "ping", nonce }, {
+    label: "verify", onFailure: () => triggerReconnect("verification_send_failed"),
+  });
+}
+window.addEventListener?.("online", verifySignaling);
+window.addEventListener?.("pageshow", verifySignaling);
+document.addEventListener?.("visibilitychange", () => {
+  if (document.visibilityState === "visible") verifySignaling();
+});
+if (typeof navigator !== "undefined") navigator.connection?.addEventListener?.("change", verifySignaling);
 let connectHintTimer = null;
 let connectionTimeoutTimer = null;
 let iceDisconnectedTimer = null;
@@ -214,11 +246,21 @@ function selectedIcePair(stats) {
     if (report.type === "transport" && report.selectedCandidatePairId)
       pair = stats.get(report.selectedCandidatePairId) || pair;
   });
-  if (!pair) stats.forEach(report => {
-    if (report.type === "candidate-pair" && report.state === "succeeded" &&
-        (report.nominated || report.selected)) pair = report;
+  if (pair) return pair;
+  const nominated = [];
+  stats.forEach(report => {
+    if (report.type !== "candidate-pair" || report.state !== "succeeded") return;
+    if (report.selected) pair = report;
+    if (report.nominated) nominated.push(report);
   });
-  return pair;
+  return pair || (nominated.length === 1 ? nominated[0] : null);
+}
+
+function selectedRoute(local, remote) {
+  if (local?.candidateType === "relay" || remote?.candidateType === "relay") return "relay";
+  const directTypes = ["host", "srflx", "prflx"];
+  return directTypes.includes(local?.candidateType) && directTypes.includes(remote?.candidateType)
+    ? "direct" : "unknown";
 }
 
 class BrowserIceDiagnostics {
@@ -268,12 +310,17 @@ class BrowserIceDiagnostics {
     if (this.state[key] === undefined) this.state[key] = summary.at_ms;
   }
 
-  sample(stats) {
-    const pair = selectedIcePair(stats);
+  sample(stats, pair) {
     const local = pair && stats.get(pair.localCandidateId);
     const remote = pair && stats.get(pair.remoteCandidateId);
-    const route = local?.candidateType === "relay" || remote?.candidateType === "relay"
-      ? "relay" : local && remote ? "direct" : "unknown";
+    const route = selectedRoute(local, remote);
+    if (this.peer === pc && this.peer.crossdeskRouteGeneration && isLoggedIn &&
+        route !== "unknown" && this.reportedRoute !== route &&
+        sendSignaling({type: "session_route", transmission_id: this.session.transmissionId,
+          remote_user_id: this.session.transmissionId, route_generation: this.peer.crossdeskRouteGeneration,
+          route}, {label: "session_route", suppressWarning: true})) {
+      this.reportedRoute = route;
+    }
     this.state.elapsed_ms = Date.now() - this.startedAt;
     this.state.pending_candidates = this.session.pendingCandidates.length;
     this.state.rejected_candidates = this.session.rejectedCandidates;
@@ -303,6 +350,8 @@ class BrowserIceDiagnostics {
 // The desktop/mobile wire format: quality 0/1/2, preference 0/1/2.
 // Match mobile choices, with quality priority and 30 fps as Web defaults.
 const DEFAULT_VIDEO_SETTINGS = Object.freeze({ quality: 2, frame_rate: 30, preference: 1 });
+const STANDARD_FRAME_RATES = Object.freeze([30, 60]);
+const HIGH_REFRESH_FRAME_RATES = Object.freeze([...STANDARD_FRAME_RATES, 120, 144]);
 class BrowserVideoSettings {
   constructor(peer) {
     this.peer = peer;
@@ -312,7 +361,7 @@ class BrowserVideoSettings {
     this.attempted = false;
     this.requestId = 0;
     this.requests = new Map();
-    this.state = { status: "waiting", supported: false,
+    this.state = { status: "waiting", supported: false, frameRates: STANDARD_FRAME_RATES,
       selection: { ...DEFAULT_VIDEO_SETTINGS }, requested: null, applied: null };
   }
 
@@ -324,7 +373,7 @@ class BrowserVideoSettings {
     this.notify();
     channel.binaryType = "arraybuffer";
     channel.addEventListener("message", (event) => void this.receive(event.data, channel));
-    channel.addEventListener("open", () => this.requestDefault());
+    channel.addEventListener("open", () => this.requestInitialSettings());
     channel.addEventListener("close", () => {
       if (this.channel === channel) this.close();
     });
@@ -335,14 +384,14 @@ class BrowserVideoSettings {
       control.dataChannel === channel;
   }
 
-  requestDefault() {
-    if (!this.attempted) this.request(DEFAULT_VIDEO_SETTINGS);
+  requestInitialSettings() {
+    if (!this.attempted) this.request(this.state.selection);
   }
 
   request(values = DEFAULT_VIDEO_SETTINGS) {
     if (!this.current() || !this.state.supported || this.channel.readyState !== "open" || !values ||
         !Number.isInteger(values.quality) || values.quality < 0 || values.quality > 2 ||
-        ![30, 60].includes(values.frame_rate) || !Number.isInteger(values.preference) ||
+        !this.state.frameRates.includes(values.frame_rate) || !Number.isInteger(values.preference) ||
         values.preference < 0 || values.preference > 2) return false;
     this.attempted = true;
     this.requestId = (this.requestId + 1) >>> 0;
@@ -390,13 +439,24 @@ class BrowserVideoSettings {
       const message = JSON.parse(data);
       if (message?.type === 3) {
         this.state.supported = message.host_info?.supports_video_settings === true;
+        const frameRates = this.state.supported && message.host_info?.supports_high_frame_rate === true
+          ? HIGH_REFRESH_FRAME_RATES : STANDARD_FRAME_RATES;
+        if (this.state.frameRates !== frameRates && frameRates === STANDARD_FRAME_RATES) {
+          this.clearTimer();
+          this.requests.clear();
+          this.attempted = false;
+          this.state.requested = null;
+          if (this.state.applied?.frame_rate > 60) this.state.applied = null;
+          this.state.selection = { ...this.state.selection, frame_rate: Math.min(this.state.selection.frame_rate, 60) };
+        }
+        this.state.frameRates = frameRates;
         if (!this.state.supported) {
           this.clearTimer();
           this.requests.clear();
           this.attempted = false;
           this.rollback("unsupported");
         } else {
-          this.requestDefault();
+          this.requestInitialSettings();
           this.notify();
         }
       } else if (message?.type === 12 && this.state.supported) {
@@ -480,16 +540,15 @@ class BrowserQosSession {
     try {
       const stats = await this.peer.getStats();
       if (this.closed || this.peer !== pc) return;
-      this.peer.crossdeskIceDiagnostics?.sample(stats);
+      const pair = selectedIcePair(stats);
+      this.peer.crossdeskIceDiagnostics?.sample(stats, pair);
       const next = new Map();
       let packets = 0, lost = 0, jitterMs = 0, decodeMs = 0, fps = 0;
-      let frozen = false, sampled = false, rttMs = 0, pair = null;
+      let frozen = false, sampled = false, rttMs = 0;
       let receivedBps = 0;
       let width = 0, height = 0;
       const displayedTrack = elements.video?.srcObject?.getVideoTracks?.()[0]?.id;
       stats.forEach((report) => {
-        if (report.type === "transport" && report.selectedCandidatePairId)
-          pair = stats.get(report.selectedCandidatePairId) || pair;
         if (report.type !== "inbound-rtp" ||
             (report.kind || report.mediaType) !== "video") return;
         const previous = this.previous.get(report.id);
@@ -531,17 +590,12 @@ class BrowserQosSession {
         fps = Math.max(fps, frames / elapsed);
       });
       this.previous = next;
-      if (!pair) stats.forEach((report) => {
-        if (report.type === "candidate-pair" && report.state === "succeeded" &&
-            (report.nominated || report.selected)) pair = report;
-      });
       if (Number.isFinite(pair?.currentRoundTripTime)) rttMs = Math.round(pair.currentRoundTripTime * 1000);
       const channel = this.channel;
       if (!sampled) return;
       const remote = pair ? stats.get(pair.remoteCandidateId) : null;
       const local = pair ? stats.get(pair.localCandidateId) : null;
-      const relay = remote?.candidateType === "relay" || local?.candidateType === "relay";
-      const route = relay ? "relay" : local && remote ? "direct" : "unknown";
+      const route = selectedRoute(local, remote);
       // ICE's candidate protocol can be UDP even when TURN uses TCP/TLS.
       // Only the local relay candidate exposes that browser-to-TURN transport.
       const relayProtocol = local?.candidateType === "relay" ? local.relayProtocol : undefined;
@@ -891,6 +945,7 @@ function setSignalingConnectionState(nextState) {
 function connectSignaling(isReconnect = false) {
   stopHeartbeat();
   isLoggedIn = false;
+  joinDeliveryEnabled = false;
   clientId = "000000";
   dynamicTurnCredentials = null;
   if (connectHintTimer) {
@@ -936,6 +991,10 @@ function connectSignaling(isReconnect = false) {
     if (!message) return;
 
     if (message.type === "pong") {
+      if (verificationTimer !== null && message.nonce === String(verificationId)) {
+        clearTimeout(verificationTimer);
+        verificationTimer = null;
+      }
       lastPongAt = Date.now();
       return;
     }
@@ -945,7 +1004,6 @@ function connectSignaling(isReconnect = false) {
 
   socket.addEventListener("open", () => {
     if (socket !== websocket) return;
-    reconnectAttempt = 0;
     setSignalingConnectionState(SignalingConnectionState.connected);
     sendLogin();
     startHeartbeat();
@@ -972,7 +1030,7 @@ function getNextReconnectDelayMs(nextAttempt) {
 }
 
 function scheduleReconnect(reason = "unknown") {
-  if (reconnectTimer) return;
+  if (reconnectTimer || loginRejected) return;
 
   stopHeartbeat();
 
@@ -982,7 +1040,9 @@ function scheduleReconnect(reason = "unknown") {
   }
 
   const nextAttempt = reconnectAttempt + 1;
-  const delayMs = getNextReconnectDelayMs(nextAttempt);
+  const baseDelay = Math.max(retryAfterMs, getNextReconnectDelayMs(nextAttempt));
+  retryAfterMs = 0;
+  const delayMs = Math.round(baseDelay * (1 + Math.random() * 0.25));
   setSignalingConnectionState(SignalingConnectionState.reconnecting);
 
   reconnectTimer = setTimeout(() => {
@@ -1004,6 +1064,7 @@ function triggerReconnect(reason) {
 }
 
 function retrySignalingNow() {
+  loginRejected = false;
   reconnectAttempt = 0;
   connectSignaling(true);
 }
@@ -1072,6 +1133,21 @@ function handleSignalingMessage(message) {
     case "session_resumed":
       break;
     case "login":
+      if (message.status === "fail") {
+        const transient = ["CREDENTIAL_SERVICE_BUSY", "CREDENTIAL_RATE_LIMITED", "AUTHENTICATION_THROTTLED"].includes(message.error_code);
+        if (transient) {
+          retryAfterMs = Math.min(900, Math.max(1, Number(message.retry_after) || 1)) * 1000;
+          triggerReconnect("login_busy");
+          setConnectionFeedback("服务器繁忙，将自动重试", "info");
+        } else {
+          loginRejected = true;
+          stopHeartbeat();
+          websocket?.close();
+          setSignalingConnectionState(SignalingConnectionState.disconnected);
+          setConnectionFeedback("信令登录被拒绝，请检查设备凭据后重试", "error");
+        }
+        break;
+      }
       if (typeof message.user_id === "string" && message.user_id.trim().length > 0) {
         const nextClientId = message.user_id.trim().split("@")[0];
         if (!nextClientId) {
@@ -1081,6 +1157,13 @@ function handleSignalingMessage(message) {
         clientId = nextClientId;
         if (message.user_id.includes("@")) loginIdentity = message.user_id.trim();
         isLoggedIn = true;
+        reconnectAttempt = 0;
+        joinDeliveryEnabled = message.join_delivery_version === 1;
+        if (message.heartbeat_seconds === 20) {
+          stopHeartbeat();
+          serverHeartbeat = true; // Browser answers WS control Ping, including with a throttled JS timer.
+        }
+        if (!sessionTicket && pc?.crossdeskIceDiagnostics) pc.crossdeskIceDiagnostics.reportedRoute = null;
         reportSession();
         if (connectHintTimer) {
           clearTimeout(connectHintTimer);
@@ -1092,11 +1175,22 @@ function handleSignalingMessage(message) {
         console.warn("Invalid login message: missing user_id");
       }
       break;
+    case "join_delivery":
+      if (!isCurrentSessionMessage(message) || message.request_id !== String(connectionSession.id)) break;
+      if (elements.connectingMessageText)
+        elements.connectingMessageText.textContent = message.status === "checking"
+          ? "正在确认对端连接…" : "对端已收到请求，正在建立远控…";
+      break;
     case "user_join_transmission":
+      if (message.request_id !== undefined && message.request_id !== String(connectionSession?.id)) break;
       // Handle join transmission response
       if (message.status === "failed") {
         let errorMessage = "连接失败，请稍后重试";
-        if (message.reason === "No such transmission id") {
+        if (message.error_code === "REMOTE_UNRESPONSIVE") {
+          errorMessage = "对端未响应，请确认设备在线后重试";
+        } else if (message.error_code === "CREDENTIAL_SERVICE_BUSY" || message.error_code === "AUTHENTICATION_THROTTLED") {
+          errorMessage = "服务繁忙，请稍后重试";
+        } else if (message.reason === "No such transmission id") {
           errorMessage = "没有该设备";
         } else if (message.reason === "Incorrect password") {
           errorMessage = "密码错误";
@@ -1121,7 +1215,7 @@ function handleSignalingMessage(message) {
         connectionSession.iceConfig = config;
       }
       try {
-        handleOffer({ type: "offer", sdp: message.sdp });
+        handleOffer({ type: "offer", sdp: message.sdp }, message.route_generation);
       } catch (err) {
         console.error("Failed to create peer connection", err.name);
         failConnection("连接失败，请检查连接配置后重试");
@@ -1164,6 +1258,9 @@ function startHeartbeat() {
 }
 
 function stopHeartbeat() {
+  serverHeartbeat = false;
+  clearTimeout(verificationTimer);
+  verificationTimer = null;
   if (!heartbeatTimer) return;
   clearInterval(heartbeatTimer);
   heartbeatTimer = null;
@@ -1171,7 +1268,7 @@ function stopHeartbeat() {
 
 function sendLogin() {
   sendSignaling(
-    { type: "login", user_id: loginIdentity || CONFIG.clientTag, session_resume_version: 1 },
+    { type: "login", user_id: loginIdentity || CONFIG.clientTag, session_resume_version: 1, heartbeat_version: 1, heartbeat_profile: "web", join_delivery_version: 1 },
     {
       label: "login",
       onFailure: () => {
@@ -1183,7 +1280,7 @@ function sendLogin() {
 
 connectSignaling(false);
 
-function handleOffer(offer) {
+function handleOffer(offer, routeGeneration) {
   const remoteUfrags = iceUfrags(offer.sdp);
   if (pc) {
     for (const ufrag of pc.crossdeskRemoteUfrags) {
@@ -1203,6 +1300,8 @@ function handleOffer(offer) {
   }
   const peer = createPeerConnection();
   pc = peer;
+  peer.crossdeskRouteGeneration = typeof routeGeneration === "string" && /^[0-9a-f]{32}$/.test(routeGeneration)
+    ? routeGeneration : null;
   peer.crossdeskRemoteUfrags = remoteUfrags;
   peer.crossdeskQos.start();
   peer.setRemoteDescription(offer)
@@ -1533,6 +1632,7 @@ function sendJoinRequest() {
   return sendSignaling(
     {
       type: "join_transmission",
+      ...(joinDeliveryEnabled ? { request_id: String(connectionSession.id) } : {}),
       user_id: clientId,
       transmission_id: `${getTransmissionId()}@${getTransmissionPwd()}`,
     },
@@ -1573,7 +1673,7 @@ function connect() {
   clearConnectionFieldErrors();
   setConnectionFeedback();
   connectionSession = {
-    id: ++connectionAttempt, transmissionId: getTransmissionId(), userId: clientId,
+    id: ++connectionAttempt, submittedAt: signalingClock(), transmissionId: getTransmissionId(), userId: clientId,
     signalingUrl: CONFIG.signalingUrl,
     generation: 0, pendingCandidates: [], retiredUfrags: new Set(), rejectedCandidates: 0,
   };
@@ -1598,6 +1698,7 @@ function connect() {
   if (elements.connectingMessageText) {
     elements.connectingMessageText.textContent = "连接中...";
   }
+  verifySignaling();
   if (!sendJoinRequest()) {
     triggerReconnect("join_send_failed");
     failConnection("服务器连接中断，请稍后重试");
@@ -1652,10 +1753,20 @@ function disconnect() {
 function hideConnectingOverlayOnFirstFrame() {
   if (!elements.video || !elements.connectingOverlay) return;
   
+  const session = connectionSession;
+  const firstFrame = () => {
+    if (!session || session !== connectionSession || !isConnectionSessionActive || session.firstFrame) return;
+    session.firstFrame = true;
+    if (joinDeliveryEnabled) sendSignaling({ type: "join_first_frame",
+      transmission_id: session.transmissionId, request_id: String(session.id),
+      elapsed_ms: Math.max(0, Math.round(signalingClock() - session.submittedAt)) },
+      { label: "join_first_frame", suppressWarning: true });
+  };
   // Use requestVideoFrameCallback if available (most accurate)
   if (elements.video.requestVideoFrameCallback) {
     let frameCallbackId = null;
     const callback = () => {
+      firstFrame();
       if (elements.connectingOverlay) {
         elements.connectingOverlay.style.display = "none";
       }
@@ -1670,6 +1781,7 @@ function hideConnectingOverlayOnFirstFrame() {
   
   // Fallback: use loadeddata event (first frame decoded)
   const onFirstFrame = () => {
+    firstFrame();
     window.CrossDeskSessionControls?.setVideoReady();
     if (elements.connectingOverlay) {
       elements.connectingOverlay.style.display = "none";
