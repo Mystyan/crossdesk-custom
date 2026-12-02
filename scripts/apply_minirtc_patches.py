@@ -17,6 +17,11 @@ PATCH_DIR = ROOT / "deps" / "patches" / "minirtc"
 
 
 def git_apply(patch: pathlib.Path, extra: list[str]) -> subprocess.CompletedProcess:
+    # The queue must apply byte-for-byte; a Windows checkout can otherwise add
+    # CRLF and change the libnice patch digest verified by xmake.
+    data = patch.read_bytes()
+    if b"\r\n" in data:
+        patch.write_bytes(data.replace(b"\r\n", b"\n"))
     return subprocess.run(
         [
             "git",
