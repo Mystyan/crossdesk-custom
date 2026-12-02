@@ -57,6 +57,11 @@ final class NativeSession implements AutoCloseable {
     private final int port;
     private long handle;
     private boolean remoteUnresponsive;
+    private volatile int codecMode;
+    private volatile boolean codecFallbackTried;
+    private boolean ticksStarted;
+    private String controllerIdentity = "";
+    private volatile long connectedAt, lastVideoFrameAt, lastAudioAt;
     void verifySignaling() {
         execute(() -> { if (!closed && handle != 0) nVerifySignaling(handle); });
     }
@@ -84,6 +89,22 @@ final class NativeSession implements AutoCloseable {
         if(!closed)main.postDelayed(this,1000);
     }};
     private final Runnable timeout;
+    // Best-effort codec redundancy: the first connection uses the best codec
+    // (hardware H.265). If audio arrives but no video frame does, reconnect
+    // once with software H.264 instead of leaving the user on a black screen.
+    private final Runnable videoWatchdog = new Runnable() { public void run() {
+        if (closed || !connected) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastVideoFrameAt >= connectedAt) return;
+        if (now - connectedAt >= 8000 && lastAudioAt >= connectedAt &&
+                codecMode == 0 && !codecFallbackTried) {
+            codecFallbackTried = true;
+            ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
+            execute(NativeSession.this::restartWithFallback);
+            return;
+        }
+        main.postDelayed(this, 1000);
+    }};
 
     NativeSession(Context context, String host, int port, String remote, String password, Listener listener) {
         this.context = context.getApplicationContext(); this.listener = listener;
@@ -116,7 +137,10 @@ final class NativeSession implements AutoCloseable {
         });
     }
     void connectAs(String deviceId) {
-        if (!direct && !remote.isEmpty() && !deviceId.isEmpty()) execute(() -> join(deviceId));
+        if (!direct && !remote.isEmpty() && !deviceId.isEmpty()) {
+            controllerIdentity = deviceId;
+            execute(() -> join(deviceId));
+        }
     }
     boolean isClosed() { return closed; }
     // Called only on RTC, shared by every foreground/background session and UI export.
@@ -185,8 +209,18 @@ final class NativeSession implements AutoCloseable {
     private void join(String deviceId) {
         if (handle == 0 || joining) return;
         joining = true;
-        if (!nConnect(handle, deviceId, remote, password, expectedKey, savedCredential)) fail(L10n.tr("无法发起远程连接"));
-        password = "";
+        if (!nConnect(handle, deviceId, remote, password, expectedKey, savedCredential, codecMode)) fail(L10n.tr("无法发起远程连接"));
+    }
+    private void restartWithFallback() {
+        if (closed || handle == 0 || codecMode != 0) return;
+        codecMode = 1;
+        connected = false; joining = false; started = false;
+        main.removeCallbacks(timeout);
+        main.removeCallbacks(videoWatchdog);
+        if (audio != null) { audio.close(); audio = null; }
+        if (handle != 0) { nDestroy(handle); handle = 0; }
+        start();
+        if (!direct && !controllerIdentity.isEmpty()) execute(() -> join(controllerIdentity));
     }
     // Called on arbitrary native callback threads; borrowed payloads were copied by JNI.
     @SuppressWarnings("unused") private void onNativeEvent(int type, byte[] bytes) {
@@ -234,10 +268,14 @@ final class NativeSession implements AutoCloseable {
                         if (connected) return; // Repeated transport readiness is the same desktop session.
                         verifiedKey = detail;
                         connected = true; main.removeCallbacks(timeout);
+                        connectedAt = android.os.SystemClock.elapsedRealtime();
+                        lastVideoFrameAt = 0; lastAudioAt = 0;
+                        main.removeCallbacks(videoWatchdog);
+                        if (!remote.isEmpty()) main.postDelayed(videoWatchdog, 1000);
                         nReady(handle,resolutionStore.load(host,port,remote).toString().getBytes(StandardCharsets.UTF_8));
                         audio = new AudioPlayer();
                         nControl(handle, 2, 1);
-                        ui(() -> { listener.connected(); if(!closed){statisticsTick.run();fileTick.run();} });
+                        ui(() -> { listener.connected(); if(!closed&&!ticksStarted){ticksStarted=true;statisticsTick.run();fileTick.run();} });
                     } else if (status == 0 || status == 2) ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
                     else if (status == 6) ui(() -> { listener.passwordRejected(); close(); });
                     else {
@@ -294,10 +332,12 @@ final class NativeSession implements AutoCloseable {
         });
     }
     @SuppressWarnings("unused") private void onNativeAudio(byte[] pcm) {
+        lastAudioAt = android.os.SystemClock.elapsedRealtime();
         AudioPlayer player = audio;
         if (!closed && player != null) player.offer(pcm);
     }
     @SuppressWarnings("unused") private void onNativeVideoFrame(long id,double latency,int width,int height){
+        lastVideoFrameAt = android.os.SystemClock.elapsedRealtime();
         if(!closed)networkStatistics.frame(id,latency,width,height,RemoteNetworkStatistics.now());
     }
     void videoSettings(RemoteVideoSettings.Values settings,long requestId){
@@ -443,7 +483,7 @@ final class NativeSession implements AutoCloseable {
     private static native String nTrustInfo(String seed, String deviceId);
     static native String directEndpoint(String input);
     static native boolean isDomainEndpoint(String input);
-    private static native boolean nConnect(long handle, String identity, String remote, String password, String expectedKey, boolean saved);
+    private static native boolean nConnect(long handle, String identity, String remote, String password, String expectedKey, boolean saved, int codecMode);
     private static native void nReady(long handle,byte[] displayResolutions);
     private static native void nTouch(long handle, int display, float[] points);
     private static native void nPointer(long handle, float x, float y, int flag, int wheel);

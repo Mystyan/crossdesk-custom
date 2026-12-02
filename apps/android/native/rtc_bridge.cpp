@@ -62,6 +62,7 @@ struct Session {
   std::string host, log_path, identity_login, controller_login, remote;
   std::unique_ptr<mobile_controller::DeviceTrustIdentity> trust;
   int port;
+  int controller_codec_mode = 0;
   std::atomic<bool> stopping{false};
   std::atomic<uint64_t> signal_generation{0};
   std::atomic<int> signal_status{-1};
@@ -301,11 +302,10 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   std::snprintf(p.signal_server_ip, sizeof(p.signal_server_ip), "%s", s->host.c_str());
   std::snprintf(p.log_path, sizeof(p.log_path), "%s", s->log_path.c_str());
   p.signal_server_port = s->port;
-  // Some Android MediaCodec HEVC decoders accept configuration but never
-  // produce frames, and MiniRTC has no software H.265 fallback. Controllers
-  // therefore use software H.264 until the H.265 path is validated; host
-  // sessions keep hardware acceleration.
-  p.hardware_acceleration = !controller;
+  // Controllers try the best hardware codec first. If the first connection
+  // produces audio but no video, Java reconnects with controller_codec_mode=1
+  // to force software H.264 because MiniRTC has no H.265 software fallback.
+  p.hardware_acceleration = controller ? s->controller_codec_mode == 0 : true;
   // MediaCodec returns retained Surface buffers; software fallback returns
   // pooled CPU NV12 with the same ownership contract.
   p.native_video_output = controller;
@@ -425,9 +425,10 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(isDomainEndpoint)(JNIEnv* env, 
   return mobile_controller::DirectConnection::IsDomain(String(env, input));
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
-    JNIEnv* env, jclass, jlong handle, jstring identity, jstring remote, jstring password, jstring expectedKey, jboolean saved) {
+    JNIEnv* env, jclass, jlong handle, jstring identity, jstring remote, jstring password, jstring expectedKey, jboolean saved, jint codecMode) {
   auto* s = From(handle);
   if (!s || s->controller) return false;
+  s->controller_codec_mode = codecMode == 0 ? 0 : 1;
   s->controller_login = "C-" + String(env, identity);
   s->remote = String(env, remote);
   auto params = Parameters(s, true);
