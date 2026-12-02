@@ -1243,9 +1243,43 @@ void SignalServer::Run() {
   namespace asio = websocketpp::lib::asio;
   acceptor_ =
       std::make_unique<asio::ip::tcp::acceptor>(server_.get_io_service());
-  acceptor_->open(asio::ip::tcp::v4());
-  acceptor_->set_option(asio::ip::tcp::acceptor::reuse_address(true));
-  acceptor_->bind(asio::ip::tcp::endpoint(asio::ip::tcp::v4(), port_));
+  websocketpp::lib::error_code listen_error;
+  bool dual_stack = false;
+  // Prefer one dual-stack socket so IPv6 clients connect without a second
+  // listener. Hosts without IPv6 or with v6-only disabled fall back to IPv4.
+  acceptor_->open(asio::ip::tcp::v6(), listen_error);
+  if (!listen_error) {
+    websocketpp::lib::error_code option_error;
+    acceptor_->set_option(asio::ip::v6_only(false), option_error);
+    acceptor_->set_option(asio::ip::tcp::acceptor::reuse_address(true),
+                          option_error);
+    acceptor_->bind(asio::ip::tcp::endpoint(asio::ip::tcp::v6(), port_),
+                    listen_error);
+    dual_stack = !listen_error;
+    if (!dual_stack) {
+      websocketpp::lib::error_code ignored;
+      acceptor_->close(ignored);
+      LOG_WARN("IPv6 listener unavailable on port [{}]: {}", port_,
+               listen_error.message());
+    }
+  } else {
+    LOG_WARN("IPv6 listener unavailable on port [{}]: {}", port_,
+             listen_error.message());
+  }
+  if (!dual_stack) {
+    listen_error.clear();
+    acceptor_->open(asio::ip::tcp::v4(), listen_error);
+    if (listen_error)
+      throw std::runtime_error("Cannot open IPv4 listener: " +
+                               listen_error.message());
+    acceptor_->set_option(asio::ip::tcp::acceptor::reuse_address(true),
+                          listen_error);
+    acceptor_->bind(asio::ip::tcp::endpoint(asio::ip::tcp::v4(), port_),
+                    listen_error);
+    if (listen_error)
+      throw std::runtime_error("Cannot bind IPv4 listener: " +
+                               listen_error.message());
+  }
   // Absorb restart bursts in the kernel while keeping TLS handshakes bounded.
   // The OS may clamp this request to its own listen queue limit.
   acceptor_->listen(kListenBacklog);
@@ -1259,8 +1293,8 @@ void SignalServer::Run() {
   ScheduleLoopMonitor();
   ScheduleCredentialPump();
   ScheduleRecoveredSessionCleanup();
-  LOG_INFO("Signal server listening on port [{}], waiting for connections...",
-           port_);
+  LOG_INFO("Signal server listening on port [{}] ({}), waiting for connections...",
+           port_, dual_stack ? "dual-stack IPv4/IPv6" : "IPv4");
   // Never stop/re-listen a used endpoint on exception. Unknown exceptions,
   // invalid listener state and allocation failure exit for the supervisor.
   server_.run();
