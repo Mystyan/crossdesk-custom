@@ -454,8 +454,6 @@ int SettingsManager::Load() {
                                   owner_.aes128_key_, owner_.aes128_iv_);
 
   owner_.language_button_value_ = static_cast<int>(owner_.config_center_->GetLanguage());
-  owner_.video_encode_format_button_value_ =
-      static_cast<int>(owner_.config_center_->GetVideoEncodeFormat());
   owner_.enable_self_hosted_ = owner_.config_center_->IsSelfHosted();
   owner_.enable_autostart_ = owner_.config_center_->IsEnableAutostart();
   owner_.enable_daemon_ = owner_.config_center_->IsEnableDaemon();
@@ -472,8 +470,6 @@ int SettingsManager::Load() {
   owner_.file_transfer_save_path_last_ = saved_path;
 
   owner_.language_button_value_last_ = owner_.language_button_value_;
-  owner_.video_encode_format_button_value_last_ =
-      owner_.video_encode_format_button_value_;
   owner_.enable_self_hosted_last_ = owner_.enable_self_hosted_;
   owner_.enable_autostart_last_ = owner_.enable_autostart_;
 

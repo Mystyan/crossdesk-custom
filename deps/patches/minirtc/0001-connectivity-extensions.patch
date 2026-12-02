@@ -124,6 +124,129 @@ index 0f74fd5..d616f43 100644
    legacy_turn_config_.reset();
    per_connection_ice_config_ = false;
  
+diff --git a/src/rtc/minirtc_inner.cpp b/src/rtc/minirtc_inner.cpp
+index a62e5c6..0cd00f9 100644
+--- a/src/rtc/minirtc_inner.cpp
++++ b/src/rtc/minirtc_inner.cpp
+@@ -31,8 +31,11 @@ MiniRtcPeerPtr* MiniRtcCreatePeer(const MiniRtcParams* params) {
+ 
+ MiniRtcPeerPtr* MiniRtcCreatePeerWithLogDirectory(const MiniRtcParams* params,
+                                                  const char* log_directory) {
++  // Codec selection is negotiated from the SDP support lists. AV1 is the
++  // default ceiling; callers that need to force a fallback use
++  // MiniRtcCreatePeerWithVideoCodec with H264.
+   return MiniRtcCreatePeerWithVideoCodec(params, log_directory,
+-      params && params->av1_encoding ? MiniRtcVideoCodec::AV1 : MiniRtcVideoCodec::H264);
++                                         MiniRtcVideoCodec::AV1);
+ }
+ 
+ MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodec(const MiniRtcParams* params,
+diff --git a/src/transport/ice_transport.cpp b/src/transport/ice_transport.cpp
+index 204f765..e5cd81d 100644
+--- a/src/transport/ice_transport.cpp
++++ b/src/transport/ice_transport.cpp
+@@ -225,6 +225,15 @@ VideoTransportCapabilities ParseVideoTransportCapabilities(
+   return capabilities;
+ }
+ 
++// Higher ranks are better. The negotiated payload is the highest common
++// codec, capped by the peer's preference so a reconnect can force a fallback.
++int VideoPayloadRank(int payload_type) {
++  if (payload_type == rtp::AV1) return 3;
++  if (payload_type == rtp::H265) return 2;
++  if (payload_type == rtp::H264) return 1;
++  return 0;
++}
++
+ std::string BuildVideoTransportAttributes(int media_pt,
+                                           bool include_rtx, bool include_nack,
+                                           bool include_fir,
+@@ -1207,18 +1216,29 @@ void IceTransport::AppendLocalSenderSsrcAttributes(
+ }
+ 
+ int IceTransport::AppendLocalCapabilitiesToOffer() {
+-  // Older peers only inspect the first payload on the m-line. Retain a
+-  // legacy codec there and signal the HEVC preference to upgraded peers.
+-  const auto primary =
+-      prefered_video_payload_type_ == rtp::AV1 ? rtp::AV1 : rtp::H264;
+-  std::string video_capabilities =
+-      "UDP/TLS/RTP/SAVPF " + std::to_string(primary);
+-  for (int pt : support_video_payload_types_)
+-    if (pt != primary) video_capabilities += " " + std::to_string(pt);
++  // Older peers only inspect the first payload on the m-line, so keep the
++  // legacy H.264 codec there. Upgraded peers read the whole list and select
++  // the highest codec both sides support.
++  const int max_rank = VideoPayloadRank(prefered_video_payload_type_);
++  const bool supports_av1 =
++      std::find(support_video_payload_types_.begin(),
++                support_video_payload_types_.end(),
++                rtp::AV1) != support_video_payload_types_.end();
+   const bool offer_hevc =
++      max_rank >= VideoPayloadRank(rtp::H265) &&
+       std::find(support_video_payload_types_.begin(),
+                 support_video_payload_types_.end(),
+                 rtp::H265) != support_video_payload_types_.end();
++  const bool offer_av1 = max_rank >= VideoPayloadRank(rtp::AV1) && supports_av1;
++  const auto primary = rtp::H264;
++  std::string video_capabilities =
++      "UDP/TLS/RTP/SAVPF " + std::to_string(primary);
++  for (int pt : support_video_payload_types_) {
++    if (pt == primary) continue;
++    if (pt == rtp::AV1 && !offer_av1) continue;
++    if (pt == rtp::H265 && !offer_hevc) continue;
++    video_capabilities += " " + std::to_string(pt);
++  }
+   video_capabilities += " " + std::to_string(rtp::RTX) + " 122";
+   if (offer_hevc) video_capabilities += " " + std::to_string(rtp::H265_RTX);
+   const std::string audio_capabilities = "UDP/TLS/RTP/SAVPF 111";
+@@ -1233,6 +1253,9 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
+       BuildLocalAbsoluteSendTimeExtmap({video_abs_send_time_ext_id_,
+                                         video_abs_recv_time_ext_id_}) +
+       BuildVideoTransportAttributes(primary, true, true, true, true);
++  if (offer_av1)
++    video_ssrc_lines +=
++        BuildVideoTransportAttributes(rtp::AV1, false, true, true, false);
+   if (offer_hevc) {
+     video_ssrc_lines += BuildVideoTransportAttributes(rtp::H265, true, true, true, false);
+     if (prefered_video_payload_type_ == rtp::H265)
+@@ -1637,13 +1660,10 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
+   const std::string hevc_mapping =
+       "a=rtpmap:" + std::to_string(rtp::H265) + " H265/90000";
+   bool mapped_hevc = false;
+-  bool remote_prefers_hevc = false;
+   while (std::getline(section, line)) {
+     line = Trim(line);
+     mapped_hevc |= line == hevc_mapping;
+-    remote_prefers_hevc |= line == "a=x-minirtc-prefer-h265";
+   }
+-
+   std::vector<int> common;
+   std::string value;
+   while (media >> value) {
+@@ -1658,13 +1678,16 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
+     LOG_ERROR("No common video payload type");
+     return false;
+   }
+-  const bool prefer_hevc =
+-      remote_prefers_hevc ||
+-      (prefered_video_payload_type_ == rtp::H265 && common.front() != rtp::AV1);
+-  negotiated_video_pt_ = static_cast<rtp::PAYLOAD_TYPE>(common.front());
+-  if (prefer_hevc &&
+-      std::find(common.begin(), common.end(), rtp::H265) != common.end())
+-    negotiated_video_pt_ = rtp::H265;
++  const int max_rank = VideoPayloadRank(prefered_video_payload_type_);
++  int best = 0;
++  for (int pt : common) {
++    const int rank = VideoPayloadRank(pt);
++    if (rank > 0 && rank <= max_rank && rank > VideoPayloadRank(best))
++      best = pt;
++  }
++  negotiated_video_pt_ = best != 0
++                             ? static_cast<rtp::PAYLOAD_TYPE>(best)
++                             : static_cast<rtp::PAYLOAD_TYPE>(common.front());
+   LOG_INFO("negotiated video pt [{}]", static_cast<int>(negotiated_video_pt_));
+   return true;
+ }
 diff --git a/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch b/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch
 new file mode 100644
 index 0000000..0d2077d

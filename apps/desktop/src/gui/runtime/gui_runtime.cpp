@@ -338,7 +338,7 @@ int GuiRuntime::CreateConnectionPeer() {
 #else
   params_.native_video_output = false;
 #endif
-  preferred_video_codec_ = config_center_->GetPreferredVideoCodec();
+  preferred_video_codec_ = MiniRtcVideoCodec::AV1;
   params_.turn_mode = static_cast<MiniRtcTurnMode>(config_center_->GetTurnMode());
   params_.direct_start_bitrate_bps = config_center_->GetDirectStartBitrateBps();
   params_.relay_start_bitrate_bps = config_center_->GetRelayStartBitrateBps();

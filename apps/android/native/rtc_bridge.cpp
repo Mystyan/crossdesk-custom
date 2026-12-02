@@ -432,7 +432,10 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
   s->controller_login = "C-" + String(env, identity);
   s->remote = String(env, remote);
   auto params = Parameters(s, true);
-  s->controller = MiniRtcCreatePeer(&params);
+  s->controller = MiniRtcCreatePeerWithVideoCodec(
+      &params, nullptr,
+      s->controller_codec_mode == 0 ? MiniRtcVideoCodec::AV1
+                                    : MiniRtcVideoCodec::H264);
   if (!s->controller) return false;
   MiniRtcAddAudioStream(s->controller, kAudioStream);
   MiniRtcAddDataStream(s->controller, kDataStream, false);

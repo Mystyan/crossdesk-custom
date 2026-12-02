@@ -867,8 +867,9 @@ ConfigCenter::VIDEO_ENCODE_FORMAT ConfigCenter::GetVideoEncodeFormat() const {
 }
 
 MiniRtcVideoCodec ConfigCenter::GetPreferredVideoCodec() const {
-  return video_encode_format_ == VIDEO_ENCODE_FORMAT::AV1 ? MiniRtcVideoCodec::AV1
-                                                         : MiniRtcVideoCodec::H265;
+  // Codec selection is negotiated by both peers from the advertised support
+  // list; no host-side preference is exposed or persisted any more.
+  return MiniRtcVideoCodec::AV1;
 }
 
 ConfigCenter::TURN_MODE ConfigCenter::GetTurnMode() const {
