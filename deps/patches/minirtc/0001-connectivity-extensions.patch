@@ -985,7 +985,7 @@ index a62e5c6..5ac6594 100644
      peer_ptr->pc_params.enable_srtp = params->enable_srtp;
      peer_ptr->pc_params.video_content_type = params->video_content_type;
 diff --git a/src/transport/ice_transport.cpp b/src/transport/ice_transport.cpp
-index 204f765..b0665a6 100644
+index 204f765..7f86dc1 100644
 --- a/src/transport/ice_transport.cpp
 +++ b/src/transport/ice_transport.cpp
 @@ -225,6 +225,63 @@ VideoTransportCapabilities ParseVideoTransportCapabilities(
@@ -1093,7 +1093,7 @@ index 204f765..b0665a6 100644
    if (!seen_local_candidate_sdps_.insert(candidate_sdp).second) return;
  
    LOG_DEBUG("[{}->{}] local ICE candidate type={} transport={} address={} base={}",
-@@ -513,6 +573,91 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
+@@ -513,6 +573,93 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
    LOG_INFO("ICE gathering done: host={} srflx={} relay={}", host_count,
             srflx_count, relay_count);
  
@@ -1124,11 +1124,13 @@ index 204f765..b0665a6 100644
 +    if (candidate->type != NICE_CANDIDATE_TYPE_HOST ||
 +        candidate->transport != NICE_CANDIDATE_TRANSPORT_UDP ||
 +        candidate->component_id != NICE_COMPONENT_TYPE_RTP ||
-+        nice_address_ip_version(&candidate->addr) != 4 ||
-+        nice_address_is_loopback(&candidate->addr))
++        nice_address_ip_version(&candidate->addr) != 4)
 +      continue;
 +    char address[NICE_ADDRESS_STRING_LEN]{};
 +    nice_address_to_string(&candidate->addr, address);
++    if (std::strncmp(address, "127.", 4) == 0 ||
++        std::strcmp(address, "0.0.0.0") == 0)
++      continue;
 +    local_ip = address;
 +    local_port = nice_address_get_port(&candidate->addr);
 +    break;
@@ -1185,7 +1187,7 @@ index 204f765..b0665a6 100644
    if (use_trickle_ice_) {
      std::lock_guard<std::mutex> lock(local_candidate_mutex_);
      if (local_gathering_done_sent_) return;
-@@ -528,14 +673,13 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
+@@ -528,14 +675,13 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
      if (ice_ws_transport_) {
        ice_ws_transport_->Send(message.dump());
      }
@@ -1205,7 +1207,7 @@ index 204f765..b0665a6 100644
    }
  }
  
-@@ -929,6 +1073,7 @@ bool IceTransport::HandleExtendedReport(const RtcpCommonHeader& block) {
+@@ -929,6 +1075,7 @@ bool IceTransport::HandleExtendedReport(const RtcpCommonHeader& block) {
  int IceTransport::DestroyIceTransmission() {
    LOG_INFO("Destroy ICE transmission");
    is_closed_ = true;
@@ -1213,7 +1215,7 @@ index 204f765..b0665a6 100644
  
    if (on_ice_status_change_) {
      on_ice_status_change_("closed", remote_user_id_);
-@@ -1056,10 +1201,6 @@ int IceTransport::AddRemoteCandidate(const std::string& candidate_sdp,
+@@ -1056,10 +1203,6 @@ int IceTransport::AddRemoteCandidate(const std::string& candidate_sdp,
    }
  
    if (signal->complete()) return SetRemoteCandidateGatheringDone(signal->ufrag);
@@ -1224,7 +1226,7 @@ index 204f765..b0665a6 100644
    if (!remote_candidate_keys_.insert(signal->sdp).second) {
      return 0;
    }
-@@ -1098,6 +1239,7 @@ int IceTransport::SetRemoteCandidateGatheringDone(
+@@ -1098,6 +1241,7 @@ int IceTransport::SetRemoteCandidateGatheringDone(
  
  int IceTransport::SendOffer() {
    local_sdp_ = ice_agent_->GenerateLocalSdp();
@@ -1232,7 +1234,7 @@ index 204f765..b0665a6 100644
    local_ice_username_ = GetIceUsername(local_sdp_);
    AppendLocalCapabilitiesToOffer();
  
-@@ -1127,6 +1269,7 @@ int IceTransport::SendOffer() {
+@@ -1127,6 +1271,7 @@ int IceTransport::SendOffer() {
  
  int IceTransport::SendAnswer() {
    local_sdp_ = ice_agent_->GenerateLocalSdp();
@@ -1240,7 +1242,7 @@ index 204f765..b0665a6 100644
    local_ice_username_ = GetIceUsername(local_sdp_);
    AppendLocalCapabilitiesToAnswer();
  
-@@ -1207,18 +1350,34 @@ void IceTransport::AppendLocalSenderSsrcAttributes(
+@@ -1207,18 +1352,34 @@ void IceTransport::AppendLocalSenderSsrcAttributes(
  }
  
  int IceTransport::AppendLocalCapabilitiesToOffer() {
@@ -1286,7 +1288,7 @@ index 204f765..b0665a6 100644
    video_capabilities += " " + std::to_string(rtp::RTX) + " 122";
    if (offer_hevc) video_capabilities += " " + std::to_string(rtp::H265_RTX);
    const std::string audio_capabilities = "UDP/TLS/RTP/SAVPF 111";
-@@ -1232,12 +1391,20 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
+@@ -1232,12 +1393,20 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
    std::string video_ssrc_lines =
        BuildLocalAbsoluteSendTimeExtmap({video_abs_send_time_ext_id_,
                                          video_abs_recv_time_ext_id_}) +
@@ -1308,7 +1310,7 @@ index 204f765..b0665a6 100644
    std::string audio_ssrc_lines =
        BuildLocalAbsoluteSendTimeExtmap({audio_abs_send_time_ext_id_,
                                          audio_abs_recv_time_ext_id_});
-@@ -1637,13 +1804,15 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
+@@ -1637,13 +1806,15 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
    const std::string hevc_mapping =
        "a=rtpmap:" + std::to_string(rtp::H265) + " H265/90000";
    bool mapped_hevc = false;
@@ -1327,7 +1329,7 @@ index 204f765..b0665a6 100644
    std::vector<int> common;
    std::string value;
    while (media >> value) {
-@@ -1658,14 +1827,42 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
+@@ -1658,14 +1829,42 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
      LOG_ERROR("No common video payload type");
      return false;
    }
