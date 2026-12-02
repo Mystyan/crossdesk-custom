@@ -1,0 +1,176 @@
+name: Publish npm packages
+
+# Tag-driven npm releases for the CLI and MCP packages. Regular client builds
+# are handled by Build and Release, so no other workflow fires on a push.
+on:
+  push:
+    tags:
+      - "cli-v*"
+      - "mcp-v*"
+  workflow_dispatch:
+    inputs:
+      component:
+        description: "Package to validate or publish."
+        required: true
+        type: choice
+        options:
+          - cli
+          - mcp
+      dry_run:
+        description: "Build and validate without publishing."
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Validate release
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+    outputs:
+      component: ${{ steps.release.outputs.component }}
+      dry_run: ${{ steps.release.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Resolve package and validate the tag
+        id: release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_COMPONENT: ${{ inputs.component }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            case "${REF_NAME}" in
+              cli-v*) component=cli ;;
+              mcp-v*) component=mcp ;;
+              *) echo "::error::Unsupported npm release tag: ${REF_NAME}"; exit 1 ;;
+            esac
+            dry_run=false
+          else
+            component="${INPUT_COMPONENT}"
+            dry_run="${INPUT_DRY_RUN:-true}"
+          fi
+          if [[ "${component}" == "cli" ]]; then
+            python3 scripts/version.py check cli
+            node apps/cli/scripts/release-npm.cjs plan
+          elif [[ "${component}" == "mcp" ]]; then
+            python3 scripts/version.py check mcp
+            node apps/mcp/scripts/release-npm.cjs plan
+          else
+            echo "::error::component must be cli or mcp"
+            exit 1
+          fi
+          {
+            echo "component=${component}"
+            echo "dry_run=${dry_run}"
+          } >> "${GITHUB_OUTPUT}"
+
+  build-cli:
+    name: Build CLI packages
+    needs: prepare
+    if: needs.prepare.outputs.component == 'cli'
+    uses: ./.github/workflows/build-cli.yml
+
+  build-mcp:
+    name: Build MCP package
+    needs: prepare
+    if: needs.prepare.outputs.component == 'mcp'
+    uses: ./.github/workflows/build-mcp.yml
+
+  publish-cli:
+    name: Publish CLI to npm
+    needs: [prepare, build-cli]
+    if: needs.prepare.outputs.component == 'cli'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: npm-cli-publish
+      cancel-in-progress: false
+    env:
+      RELEASE_DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install npm with Trusted Publishing support
+        run: npm install --global npm@12.2.1 --ignore-scripts --no-audit --no-fund
+      # Keep each platform in its own directory: all five artifacts contain an
+      # entry tarball, and Windows checkouts may have different line endings.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: npm-*
+          path: ${{ runner.temp }}/cli-release
+          merge-multiple: false
+      - name: Validate and publish six packages
+        env:
+          RELEASE_ARTIFACTS: ${{ runner.temp }}/cli-release
+        run: node apps/cli/scripts/release-npm.cjs publish "$RELEASE_ARTIFACTS"
+
+  validate-mcp:
+    name: Validate MCP package
+    needs: [prepare, build-mcp]
+    if: needs.prepare.outputs.component == 'mcp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: mcp-package
+          path: ${{ runner.temp }}/mcp-release
+      - name: Validate the universal MCP package without publishing
+        env:
+          RELEASE_DRY_RUN: "true"
+          RELEASE_ARTIFACTS: ${{ runner.temp }}/mcp-release
+        run: node apps/mcp/scripts/release-npm.cjs publish "$RELEASE_ARTIFACTS"
+
+  publish-mcp:
+    name: Publish MCP to npm
+    needs: [prepare, build-mcp, validate-mcp]
+    if: needs.prepare.outputs.component == 'mcp' && needs.prepare.outputs.dry_run == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: npm-mcp-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install npm with Trusted Publishing support
+        run: npm install --global npm@12.2.1 --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v8
+        with:
+          name: mcp-package
+          path: ${{ runner.temp }}/mcp-release
+      - name: Check native dependencies and publish MCP
+        env:
+          RELEASE_DRY_RUN: "false"
+          RELEASE_ARTIFACTS: ${{ runner.temp }}/mcp-release
+        run: node apps/mcp/scripts/release-npm.cjs publish "$RELEASE_ARTIFACTS"

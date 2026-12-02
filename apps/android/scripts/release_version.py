@@ -58,7 +58,8 @@ def main():
         if ref_name.startswith(("v", "android-v")):
             tag = ref_name
     values = resolve_version(properties["crossdeskVersionName"], properties["crossdeskVersionCode"],
-                             tag, os.environ.get("PATCH_NUMBER", "0"))
+                             tag, os.environ.get("PATCH_NUMBER", "0"),
+                             today=os.environ.get("CROSSDESK_BUILD_DATE") or None)
     text = "".join(f"{key}={value}\n" for key, value in values.items())
     if os.environ.get("GITHUB_ENV"):
         with open(os.environ["GITHUB_ENV"], "a") as stream:

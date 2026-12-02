@@ -1,10 +1,7 @@
 name: MCP package
 
+# Called by the Build and Release pipeline and by Publish npm packages.
 on:
-  push:
-    branches: ["**", "!release/**"]
-    tags-ignore: ["mcp-v*", "cli-v*"]
-  pull_request:
   workflow_dispatch:
   workflow_call:
 

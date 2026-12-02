@@ -35,7 +35,7 @@ CrossDesk Custom 是 [CrossDesk](https://github.com/kunkundi/crossdesk) 的自�
 - 删除官方/公共身份与连接逻辑，只保留自托管身份；默认服务器预填 `crossdesk.mystyan.com:19090`。
 - 桌面端在启动时及之后每 6 小时从本仓库最新 Release 的 `version.json` 检查更新；下载安装包后校验 SHA-256，再启动系统安装程序。
 - Android / iOS / 鸿蒙检测到新版本后跳转 Release 下载页；受系统限制不支持应用内自安装。
-- 发布由 [publish-build.yml](https://github.com/Mystyan/crossdesk-custom/blob/main/.github/workflows/publish-build.yml) 统一生成标准资产、`SHA256SUMS` 与 `version.json`。
+- 发布由 [build.yml](https://github.com/Mystyan/crossdesk-custom/blob/main/.github/workflows/build.yml) 在同一个流水线内完成全平台编译、资产标准化、`SHA256SUMS` 与 `version.json` 生成和自动发布。
 - 默认分支为 `main`；更新清单地址为 `https://github.com/Mystyan/crossdesk-custom/releases/latest/download/version.json`。
 
 签名状态与限制见 [签名说明](#signing)。
@@ -85,7 +85,7 @@ CrossDesk Custom 是 [CrossDesk](https://github.com/kunkundi/crossdesk) 的自�
 桌面客户端使用 Xmake 构建。准备 Git、Xmake 3.1.1 或更新版本，并按对应平台安装编译工具链与依赖，然后获取本仓库源码及子模块：
 
 ```bash
-git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+git clone https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk-custom
 ```
 

@@ -15,7 +15,7 @@ CLI、MCP 包 `@chunkdash/crossdesk-mcp` 和内置 DSH 插件共用版本，当�
 先克隆包含子模块的源码，在仓库根目录构建原生程序（已有工作区可保留原有桌面构建选项）：
 
 ```sh
-git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+git clone https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 ```
 
@@ -510,17 +510,17 @@ rm -rf "$native_package_dir"
 
 ## GitHub Actions 发布到 npm
 
-[`release-mcp.yml`](../../.github/workflows/release-mcp.yml) 发布 `@chunkdash/crossdesk-mcp` 通用包，同时提供 stdio MCP 和 DSH 插件。发布过程不需要另发一个 DSH 插件包。
+[`publish-npm.yml`](../../.github/workflows/publish-npm.yml) 按 `mcp-v*` 标签发布 `@chunkdash/crossdesk-mcp` 通用包，同时提供 stdio MCP 和 DSH 插件。发布过程不需要另发一个 DSH 插件包。
 
 | 操作 | 结果 |
 | --- | --- |
-| 普通提交或 PR | `MCP package` 编译并上传 `mcp-package`，不发布 npm |
-| Actions → Publish MCP to npm → Run workflow，保持 `dry_run` 勾选 | 构建并检查发布包，不使用 npm 发布凭据，不要求 GitHub `npm` environment 审批 |
+| `main` 推送且 CLI/MCP 或公共依赖变化 | 构建并上传 `mcp-package`，不发布 npm |
+| Actions → Publish npm packages → Run workflow，component 选 `mcp` 并保持 `dry_run` 勾选 | 构建并检查发布包，不使用 npm 发布凭据，不要求 GitHub `npm` environment 审批 |
 | 推送 `mcp-v0.2.1` | 校验共同源码版本为 `0.2.1`，构建、检查原生依赖并发布到 `latest` |
 | 推送 `mcp-v0.3.0-rc.1` | 校验共同源码版本为 `0.3.0-rc.1`，发布到 `next` |
 | 在匹配的 `mcp-v*` 标签上手动运行并取消 `dry_run` | 执行真实发布；分支上不允许真实发布 |
 
-MCP 标签不触发独立的桌面、CLI 或重复 MCP 构建。手动运行入口需要工作流先进入默认分支；预演可选择分支，标签上的预演也必须与源码版本一致。
+MCP 标签只进入 `Publish npm packages`，不触发桌面、CLI 或重复 MCP 构建。手动运行入口需要工作流先进入默认分支；预演可选择分支，标签上的预演也必须与源码版本一致。
 
 ### 配置 npm 发布权限
 
@@ -530,13 +530,13 @@ MCP 标签不触发独立的桌面、CLI 或重复 MCP 构建。手动运行入�
 | --- | --- |
 | Organization or user | `Mystyan` |
 | Repository | `crossdesk` |
-| Workflow filename | `release-mcp.yml` |
+| Workflow filename | `publish-npm.yml` |
 | Environment name | `npm` |
 | Allowed actions | 勾选 **Allow npm publish** |
 
 工作流使用 GitHub-hosted runner、Node.js 24、npm 12.2.1 和 OIDC，无需设置 `NPM_TOKEN`。只有实际发布 job 获得 `id-token: write`，上传时附带 provenance。配置字段需与工作流完全一致，详见 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。
 
-GitHub 仓库的 **Settings → Environments → npm** 若已限制只允许 `cli-v*`，需同时允许 `mcp-v*`。预演不进入该环境；真实发布会遵循已有的环境审批规则。MCP 与 CLI 的 npm 信任配置分别对应 `release-mcp.yml` 和 `release-cli.yml`，不能互换。
+GitHub 仓库的 **Settings → Environments → npm** 若已限制只允许 `cli-v*`，需同时允许 `mcp-v*`。预演不进入该环境；真实发布会遵循已有的环境审批规则。CLI 与 MCP 共用 `publish-npm.yml`，npm Trusted Publisher 的 Workflow filename 需要同时更新为该文件名。
 
 ### 发布一个新版本
 

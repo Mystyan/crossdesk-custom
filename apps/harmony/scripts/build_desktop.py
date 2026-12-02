@@ -53,7 +53,9 @@ def write_about_resources(output, version):
             return ''
 
     revision = git(ROOT, 'rev-parse', 'HEAD')
-    mini = git(ROOT / 'deps/submodules/minirtc', 'rev-parse', 'HEAD')
+    marker = ROOT / 'deps/submodules/minirtc/VENDORED_REVISION'
+    mini = (marker.read_text().strip().splitlines()[0] if marker.exists()
+            else git(ROOT / 'deps/submodules/minirtc', 'rev-parse', 'HEAD'))
     repository = 'https://github.com/Mystyan/crossdesk-custom'
     source = repository + (f'/tree/{revision}' if revision else '')
     gpl = {'title': 'GNU GPL v3', 'text': (ROOT / 'LICENSE').read_text()}

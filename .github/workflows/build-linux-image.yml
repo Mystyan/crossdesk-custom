@@ -60,11 +60,6 @@ jobs:
 
       - name: Checkout source
         uses: actions/checkout@v5
-        with:
-          submodules: recursive
-
-      - name: Apply MiniRTC patches
-        run: python3 scripts/apply_minirtc_patches.py
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4

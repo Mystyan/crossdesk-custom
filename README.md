@@ -35,7 +35,7 @@ This repository publishes self-hosted builds only and never connects to the offi
 - Official/public identity and connection logic is removed; only self-hosted identities remain. The default server is prefilled as `crossdesk.mystyan.com:19090`.
 - The desktop client checks `version.json` from the latest release of this repository at startup and every 6 hours, downloads the installer, verifies its SHA-256, then launches the system installer.
 - Android, iOS and HarmonyOS show the new version and open the release download page; those systems do not allow in-app self-installation.
-- [publish-build.yml](https://github.com/Mystyan/crossdesk-custom/blob/main/.github/workflows/publish-build.yml) assembles standardized assets, `SHA256SUMS` and `version.json` for every release.
+- [build.yml](https://github.com/Mystyan/crossdesk-custom/blob/main/.github/workflows/build.yml) builds every client and publishes standardized assets, `SHA256SUMS` and `version.json` in the same run.
 - The default branch is `main`; the manifest URL is `https://github.com/Mystyan/crossdesk-custom/releases/latest/download/version.json`.
 
 See [signing](#signing) for signing status and limitations.
@@ -82,10 +82,10 @@ Choose the package for your operating system and processor. Some development fea
 
 ## Build guide
 
-The desktop client is built with Xmake. Install Git, Xmake 3.1.1 or newer, and the platform toolchain, then clone this repository with submodules:
+The desktop client is built with Xmake. Install Git, Xmake 3.1.1 or newer, and the platform toolchain, then clone this repository:
 
 ```bash
-git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+git clone https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk-custom
 ```
 

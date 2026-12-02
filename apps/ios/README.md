@@ -120,7 +120,7 @@ and builds their dependencies, then merges the iPhoneOS archives into a local li
 `Vendor/`. OpenSSL is kept separate and packaged as a static framework with SDK
 privacy resources in the Xcode products directory. Device and simulator builds
 use separate native archives and package caches. The exact tool versions used by CI are recorded in the
-[iOS workflow](../../.github/workflows/build-ios.yml).
+[iOS build job](../../.github/workflows/build.yml).
 
 You can also build the target without code signing. The resulting app, like
 the unsigned CI artifact, requires signing before device installation:
@@ -174,7 +174,7 @@ selected by the workflow before starting a build.
 Xcode Cloud automatically runs `ci_scripts/ci_post_clone.sh` next to the Xcode
 project. It installs Xmake, CMake, pkgconf, and Python 3.13 with Homebrew, prepares an
 isolated host Python environment with pip/setuptools/wheel, verifies the minimum
-Xmake version and host `pkg-config`, and initializes the pinned MiniRTC submodules.
+Xmake version and host `pkg-config`, and verifies the vendored MiniRTC sources.
 It exposes both `pkgconf` and `pkg-config` from the Homebrew formula in the host
 tool directory, allowing GLib's Meson build to resolve Xmake's iOS PCRE2 and
 libffi packages instead of compiling bundled fallback versions. The native build
@@ -203,60 +203,29 @@ and bundle validation** below.
 
 ## GitHub Actions
 
-[`Build iOS`](../../.github/workflows/build-ios.yml) can run independently from
-the Actions page. Pull requests changing the iOS app, MiniRTC, shared wire code
-or relevant build configuration also trigger it. The main
-[`Build and Release`](../../.github/workflows/build.yml) workflow calls the same
-workflow on branch/tag pushes and manual runs, and waits for its result before
-publishing a version-tag release.
+The `iOS arm64` job in [`Build and Release`](../../.github/workflows/build.yml)
+runs when iOS or shared sources change, and for every release build. It builds
+with the minimum supported Xmake version (3.1.1) and retains the pinned
+Xcode/SDK, dependency cache, native input validation, unsigned arm64 Release
+build, and app-bundle verification. Unit tests run locally as needed.
 
-The workflow builds with the minimum supported Xmake version (3.1.1) and retains
-the pinned Xcode/SDK, dependency cache, native input validation, unsigned arm64
-Release build, and app-bundle verification. Unit tests run locally as needed.
-It uploads
-`crossdesk-ios-arm64-unsigned-v<version>-<date>.zip`,
-including the app, source metadata, third-party source catalog, rights notice
-and any generated dSYM. For combined `v*` releases, the ZIP uses the same version,
-date and optional hotfix suffix as the desktop packages, and the app's
-`MARKETING_VERSION` is set to the tag's numeric version during the build.
-Branch builds and independent `ios-v*` releases use the iOS target's
-`MARKETING_VERSION`. Dated tags provide the build date; otherwise the date uses
-the Asia/Shanghai timezone.
-The main workflow collects this same ZIP for GitHub Releases and the download
-server. Standalone `Build iOS` runs only upload the build artifact.
+It uploads `crossdesk-ios-arm64-unsigned-v<version>-<date>.zip`, including the
+app, source metadata, third-party source catalog, rights notice and any
+generated dSYM. Release builds share the desktop version, date and optional
+hotfix suffix, and the app's `MARKETING_VERSION` is set to the release's numeric
+version during the build. The date uses the Asia/Shanghai timezone.
 
-For an independent release, use the
-[`Release Mobile`](../../.github/workflows/release-mobile.yml) workflow. Desktop,
-Android, iOS and HarmonyOS share the same client release version while mobile
-build numbers remain independent. From the repository root, run
-`python3 scripts/version.py set client <version>` to update all clients,
-then commit the changes and tag that commit with
-`ios-v<marketing-version>-YYYYMMDD`, for example:
+Releases are automatic: change the client version with
+`python3 scripts/version.py set client <version>`, commit, and push `main`. The
+same run creates the `custom-v<version>-<date>` tag, builds the unsigned ZIP and
+publishes it as `CrossDesk-v<version>-ios-arm64-unsigned.zip` together with
+`version.json` (`downloads.ios-arm64`). Pushing an existing `custom-v*` tag
+rebuilds that exact version. There is no separate iOS release workflow.
 
-```sh
-git tag ios-v1.7.6-20261112
-git push origin ios-v1.7.6-20261112
-```
-
-The tag starts only the iOS build and uploads its unsigned ZIP as an Actions
-artifact and a dedicated GitHub Release. This custom fork publishes combined
-releases through `publish-build.yml` instead. The tag version must match the
-iOS target, and its date must be valid. To retry a release, run `Release Mobile`
-manually and enter the existing tag in `source_tag`; it builds that tag's source
-even when the workflow is dispatched from a different branch. Source metadata
-records the iOS tag and exact application/MiniRTC commits.
-
-This custom repository uses `publish-build.yml` to assemble combined releases.
-The iOS ZIP is renamed to `CrossDesk-v<version>-ios-arm64-unsigned.zip` and
-listed in `downloads.ios-arm64` inside the release's `version.json`. The iOS app
-itself still checks the App Store for its own updates, so an unsigned custom
-build must be reinstalled manually; the manifest entry only describes the
-download artifact for the shared release metadata. No server upload secrets are
-used by this repository.
-
-No Apple signing secrets are needed. Sign the app yourself before installing
-it on a device. Push any referenced MiniRTC commit before the parent repository
-so the runner can check out all corresponding sources.
+The iOS app still checks the App Store for its own updates, so an unsigned
+custom build must be reinstalled manually; the manifest entry only describes the
+download artifact for the shared release metadata. No Apple signing secrets are
+needed. Sign the app yourself before installing it on a device.
 
 ## iPad and adaptive layout
 

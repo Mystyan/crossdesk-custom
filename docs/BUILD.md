@@ -20,7 +20,7 @@
 安装 Visual Studio 2022 的“使用 C++ 的桌面开发”工作负载、Windows SDK 和“适用于 Windows 的 C++ Clang 编译器”组件，并安装 Xmake。Windows x64 的 libyuv 使用 clang-cl 编译，以启用 SIMD 图像转换和缩放；主程序仍使用 MSVC。在开发者 PowerShell 中执行：
 
 ```powershell
-git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+git clone https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 xmake f -c -p windows -a x64 -m release --CROSSDESK_VERSION=1.4.3 --USE_CUDA=false -y
 xmake b -vy crossdesk
@@ -42,7 +42,7 @@ xmake r crossdesk
 安装 Xcode 及其命令行工具、Xmake，然后执行：
 
 ```bash
-git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+git clone https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 xmake f -c -m release --target_minver=14.0 --CROSSDESK_VERSION=1.4.3 --USE_CUDA=false -y
 xmake b -vy crossdesk
@@ -121,7 +121,7 @@ base64 -i "$HOME/Downloads/crossdesk-installer.p12" | pbcopy
 
 本机保存的 `crossdesk-notary` 钥匙串 Profile 不会同步到 GitHub runner。工作流使用上述 Secrets 在临时钥匙串中重建 Profile，自动选择与团队 ID 匹配的有效证书，配置签名工具无需交互访问这些临时私钥，并在任务结束时删除证书和公证凭据。无需额外设置钥匙串密码 Secret，也无需为当前 Developer ID 分发流程配置 provisioning profile。
 
-配置后先手动运行工作流：填写 `desktop_version`，勾选 `sign_macos`，确认 ARM64、Intel 的 `Notarize and staple macOS installer` 步骤均成功，再推送发布标签。需要先将工作流和配套脚本提交、推送到 GitHub，新的开关和步骤才会生效。
+配置后先推送一次 `main`（或手动运行 `Build and Release`），确认 ARM64、Intel 的 `Notarize and staple macOS installer` 步骤均成功。自动发布由 `main` 上的版本变更触发，此时安装包使用 ad-hoc 签名；推送 `custom-v*` 标签构建时才会导入 Developer ID 证书并公证。
 
 CI 最多等待公证 60 分钟；若 Apple 仍在处理，任务失败并阻止发布，但会保留 `macos-pending-notarization-*` 安装包及 `macos-notarization-*` JSON 诊断产物 14 天。下载产物后，按上一节用已保存的提交 ID 查询并附加票据，无需重复上传同一个包。不要将 pending 产物当作已经完成公证的发布包。
 
@@ -152,11 +152,10 @@ Ubuntu 20.04 默认的 GCC 9 缺少 Slint C++ API 所需的部分 C++20 标准�
 下载子模块并编译 Release 版本：
 
 ```bash
-git clone --recurse-submodules https://github.com/Mystyan/crossdesk-custom.git
+git clone https://github.com/Mystyan/crossdesk-custom.git
 cd crossdesk
 
 # 已经克隆过仓库时执行这一行
-git submodule update --init --recursive
 
 xmake f -c -m release --CROSSDESK_VERSION=1.4.3 --USE_CUDA=false --toolchain=gcc-10 -y
 xmake b -vy crossdesk
@@ -223,7 +222,7 @@ xmake r crossdesk
 
 本定制构建的桌面端从本仓库最新 Release 的 `version.json` 检查更新，下载对应安装包后校验清单中的 SHA-256，再启动系统安装程序。该流程不依赖 Ed25519 清单签名，构建时保持 `CROSSDESK_UPDATE_PUBLIC_KEY` 为空即可。
 
-`CROSSDESK_UPDATE_PUBLIC_KEY` 仅保留给上游的签名升级通道；本仓库的发布不提供签名 envelope，因此不需要设置。固定构建签名材料、Windows 自签名证书与 Android 密钥说明见 [.github/signing/README.md](../.github/signing/README.md)；发布流程见 [publish-build.yml](../.github/workflows/publish-build.yml)。
+`CROSSDESK_UPDATE_PUBLIC_KEY` 仅保留给上游的签名升级通道；本仓库的发布不提供签名 envelope，因此不需要设置。固定构建签名材料、Windows 自签名证书与 Android 密钥说明见 [.github/signing/README.md](../.github/signing/README.md)；发布流程见 [build.yml](../.github/workflows/build.yml)。
 
 <a id="不使用-cuda-构建"></a>
 
@@ -322,7 +321,7 @@ xmake r -d crossdesk
 
 原生客户端使用独立 Xcode 工程，可在 iOS 16+ 的 arm64 真机或 Apple Silicon Mac 上的 iOS 模拟器运行。构建与音视频、文件传输验证步骤见 [iOS 开发说明](../apps/ios/README.md)。
 
-[iOS CI](../.github/workflows/build-ios.yml) 可手动运行，修改 iOS 相关文件的 PR 和主构建工作流也会触发。它构建真机版，校验 arm64 架构、版本、源码信息和隐私声明，将未签名应用与调试符号打成 ZIP。使用该产物安装到真机前需自行签名。
+[`Build and Release`](../.github/workflows/build.yml) 中的 `iOS arm64` 任务在 iOS 或公共源码变化时以及每次发布构建时运行。它构建真机版，校验 arm64 架构、版本、源码信息和隐私声明，将未签名应用与调试符号打成 ZIP。使用该产物安装到真机前需自行签名。
 
 ## 更新界面截图
 
@@ -332,6 +331,6 @@ README 的桌面图片直接由当前 Slint UI 渲染，生成命令见 [更新�
 
 原生控制端位于独立的 `apps/android` Gradle 工程，要求 Android 8.0+ arm64 设备，使用 SDK 36、NDK r28c 和 Xmake 3.1.1 或更新版本。构建、APK 安装与模拟器测试见 [Android 开发说明](../apps/android/README.md)。
 
-[Android CI](../.github/workflows/build-android.yml) 可手动运行，修改 Android 相关文件的 PR 和主构建工作流也会触发。它上传使用临时调试密钥签名的 Debug APK 和未签名的 Release APK，检查包名、版本、arm64 架构、16 KB 对齐、隐私政策、源码信息和 Debug 签名。Lint、单元测试及设备测试按需在本地运行。
+[`Build and Release`](../.github/workflows/build.yml) 中的 `Android arm64` 任务在 Android 或公共源码变化时以及每次发布构建时运行。它上传使用临时调试密钥签名的 Debug APK 和未签名的 Release APK，检查包名、版本、arm64 架构、16 KB 对齐、隐私政策、源码信息和 Debug 签名。Lint、单元测试及设备测试按需在本地运行。
 
-全平台和独立 Android 标签发布都会调用[签名工作流](../.github/workflows/sign-android.yml)，对外提供可直接安装的 Release APK。自行使用 CI 的未签名产物时，按 [Release 签名说明](../apps/android/README.md#release-签名) 签名后再安装。
+发布构建会用仓库内的固定密钥签名 Release APK，并随同一次运行自动发布。自行使用 CI 的未签名产物时，按 [Release 签名说明](../apps/android/README.md#release-签名) 签名后再安装。

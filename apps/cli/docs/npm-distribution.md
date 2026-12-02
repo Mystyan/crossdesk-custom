@@ -120,14 +120,14 @@ Pi 等宿主应直接启动原生程序以可靠控制进程和专用密码描�
 
 ## CI 与发布
 
-`.github/workflows/build-cli.yml` 配置五个平台的原生 release 构建、doctor 和打包，并上传 tarball。普通 push、PR 和手动构建只生成 artifact；`.github/workflows/release-cli.yml` 复用同一构建流程，再汇总并发布六个 npm 包。`cli-v*` 标签只进入 CLI 发布工作流，不重复触发独立 CLI 构建或桌面发布。更新 MiniRTC 引用时，必须先将对应提交推送到子模块远端，再推送 CrossDesk，否则全新检出和 CI 会在拉取子模块时失败。
+`.github/workflows/build-cli.yml` 是可复用的五平台原生 release 构建（doctor、打包和 tarball 上传）。普通 `main` 推送只有在 CLI/MCP 或公共依赖变化时才运行它，且只生成 artifact；`.github/workflows/publish-npm.yml` 按 `cli-v*` / `mcp-v*` 标签复用同一构建流程，再汇总并发布 npm 包。MiniRTC 源码已内置在主仓库，不再需要推送子模块或更新子模块引用。
 
 ### GitHub Actions 自动发布
 
 | 操作 | 结果 |
 | --- | --- |
-| 推送普通提交 / 提交 PR | 构建五个平台、上传 artifact，不发布 npm |
-| Actions → Publish CLI to npm → Run workflow，保持 `dry_run` 勾选 | 完整构建并执行六个包的发布预演，不写入 npm |
+| 推送 `main` 且 CLI/MCP 或公共依赖变化 | 构建五个平台、上传 artifact，不发布 npm |
+| Actions → Publish npm packages → Run workflow，component 选 `cli` 并保持 `dry_run` 勾选 | 完整构建并执行六个包的发布预演，不写入 npm |
 | 推送 `cli-v0.1.1` | 校验源码版本为 `0.1.1`，构建并发布到 `latest` |
 | 推送 `cli-v0.2.0-rc.1` | 校验源码版本为 `0.2.0-rc.1`，构建并发布到 `next` |
 | 在对应 `cli-v*` 标签上手动运行并取消 `dry_run` | 执行真实发布；分支上不允许关闭预演 |
@@ -164,7 +164,7 @@ git push origin cli-v0.2.1
 | --- | --- |
 | Organization or user | `Mystyan`（GitHub 仓库所有者，不是 npm scope） |
 | Repository | `crossdesk` |
-| Workflow filename | `release-cli.yml`（只填写文件名） |
+| Workflow filename | `publish-npm.yml`（只填写文件名） |
 | Environment name | `npm` |
 | Allowed actions | 勾选 **Allow npm publish**；本流程不需要 **Allow npm dist-tag** |
 

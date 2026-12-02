@@ -20,10 +20,11 @@ def git(*args, cwd=ROOT):
     return subprocess.check_output(['git', *args], cwd=cwd, text=True).strip()
 
 
-def write_pages(output, catalog, additional, revision, minirtc):
+def write_pages(output, catalog, additional, revision, minirtc, vendored):
     """Small navigation catalog and separate, offline-selectable license documents."""
     source = f'https://github.com/Mystyan/crossdesk-custom/tree/{revision}'
-    mini_source = f'https://github.com/kunkundi/minirtc/tree/{minirtc}'
+    mini_source = (f'{source}/deps/submodules/minirtc'
+                   if vendored else f'https://github.com/kunkundi/minirtc/tree/{minirtc}')
     components = []
     for entry in catalog['components']:
         if entry['id'] not in COMPONENTS | {'crossdesk'}:
@@ -78,11 +79,11 @@ def write_pages(output, catalog, additional, revision, minirtc):
     if tag and tag not in tags:
         raise ValueError(f'Source tag {tag!r} does not point to the build commit')
     if not tag:
-        versions = sorted(value for value in tags if value.startswith(('v', 'android-v')))
+        versions = sorted(value for value in tags if value.startswith(('v', 'android-v', 'custom-v')))
         tag = versions[0] if versions else None
     dirty = bool(git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'))
-    if os.environ.get('CROSSDESK_RELEASE_BUILD') == 'YES' and (dirty or not tag or not tag.startswith(('v', 'android-v'))):
-        raise ValueError('Release source must be a clean checkout of a version tag, with matching submodules')
+    if os.environ.get('CROSSDESK_RELEASE_BUILD') == 'YES' and (dirty or not tag or not tag.startswith(('v', 'android-v', 'custom-v'))):
+        raise ValueError('Release source must be a clean checkout of a version tag')
     metadata = {
         'schemaVersion': 1, 'revision': revision, 'tag': tag,
         'isModified': dirty,
@@ -99,7 +100,11 @@ def main():
     (output / 'PRIVACY.md').write_text((ROOT / 'PRIVACY.md').read_text(encoding='utf-8'), encoding='utf-8')
     catalog = json.loads((ROOT / 'apps/ios/CrossDeskMobile/Resources/ThirdPartyLicenses.json').read_text())
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    minirtc = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT / 'deps/submodules/minirtc', text=True).strip()
+    marker = ROOT / 'deps/submodules/minirtc/VENDORED_REVISION'
+    vendored = marker.exists()
+    minirtc = (marker.read_text(encoding='utf-8').strip().splitlines()[0] if vendored else
+               subprocess.check_output(['git', 'rev-parse', 'HEAD'],
+                                       cwd=ROOT / 'deps/submodules/minirtc', text=True).strip())
     parts = [
         'CrossDesk Android — open-source notices\n',
         'CrossDesk: GPL-3.0-only; MiniRTC: LGPL-3.0-only. Other components retain their own licenses.\n'
@@ -123,7 +128,7 @@ def main():
         for document in component['documents']:
             parts.extend([document['title'], document['text']])
     (output / 'THIRD_PARTY_NOTICES.txt').write_text('\n\n'.join(parts), encoding='utf-8')
-    write_pages(output, catalog, additional, revision, minirtc)
+    write_pages(output, catalog, additional, revision, minirtc, vendored)
 
 
 if __name__ == '__main__':

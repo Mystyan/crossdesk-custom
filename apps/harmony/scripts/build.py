@@ -92,7 +92,7 @@ def mobile_project():
 
 def build_native(native, xmake, env, *, mobile=False):
     if not (ROOT / 'deps/submodules/minirtc/src/api/minirtc.h').exists():
-        raise SystemExit('Run git submodule update --init --recursive first.')
+        raise SystemExit('MiniRTC sources are missing from deps/submodules/minirtc; restore the vendored tree.')
     bootstrap(env)
     run([xmake, 'f', '-P', APP / 'native', '-y', '-p', 'harmony', '-a', 'arm64-v8a',
          '-m', 'release', '--toolchain=hdk', '--sdk=' + str(native),

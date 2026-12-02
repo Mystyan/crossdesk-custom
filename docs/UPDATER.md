@@ -56,16 +56,16 @@ Windows 安装程序会关闭仍在运行的 CrossDesk；macOS 使用系统 Inst
 
 ## 发布流程
 
-1. 在 `Build and Release` 中构建目标补丁版本，得到全平台 Actions 产物。
-2. 新建 `release/<名称>` 分支，提交 `release-request.json`，列出构建 run ID、标签、标题和说明。
-3. 推送后由 [publish-build.yml](../.github/workflows/publish-build.yml) 自动：
-   - 下载各 run 的产物；
+1. 用 `python3 scripts/version.py set client <版本>` 升级客户端版本并推送 `main`。
+2. [build.yml](../.github/workflows/build.yml) 检测到版本变化后自动完成：
+   - 构建全平台产物（桌面、Android、iOS、CLI/MCP）；
+   - 创建 `custom-v<版本>-<日期>` 标签（同一天多次发布自动递增补丁号）；
    - 统一改名为 `CrossDesk-v<版本>-<平台>`；
    - 生成 `SHA256SUMS` 与 `version.json`；
-   - 创建并发布 Release。
-4. 发布后 `releases/latest/download/version.json` 即指向新清单。
+   - 创建并立即发布 GitHub Release。
+3. 发布后 `releases/latest/download/version.json` 即指向新清单。
 
-`publish-build.yml` 也支持在 Actions 页面手动运行，填写 run ID、标签和标题；`publish` 为 false 时只创建草稿。
+也可以直接推送 `custom-v*` 标签按指定版本构建并发布。未修改客户端版本的普通推送只构建变更涉及的平台，不创建 Release。手动运行 `Build and Release` 时勾选 `publish` 可强制发布。
 
 ## 失败处理
 

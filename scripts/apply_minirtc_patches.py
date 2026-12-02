@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Apply the CrossDesk patch queue to the pinned MiniRTC submodule.
+"""Verify the CrossDesk patch queue against the vendored MiniRTC sources.
 
-The MiniRTC submodule points at upstream. Connectivity extensions that cannot
-be upstreamed live in deps/patches/minirtc and are applied after checkout, so
-every build target compiles the same reviewed source.
+MiniRTC is vendored in deps/submodules/minirtc together with the connectivity
+extensions that cannot be upstreamed. Builds therefore never fetch the upstream
+submodule or apply the patches. This script verifies that the committed sources
+still match deps/patches/minirtc, which keeps the queue reviewable.
 """
 
 import argparse
@@ -46,8 +47,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if not (SUBMODULE / ".git").exists():
-        print(f"MiniRTC submodule is not initialized: {SUBMODULE}", file=sys.stderr)
+    if not SUBMODULE.exists():
+        print(f"Vendored MiniRTC sources are missing: {SUBMODULE}", file=sys.stderr)
         return 1
 
     patches = sorted(PATCH_DIR.glob("*.patch"))

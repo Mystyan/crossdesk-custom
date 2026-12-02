@@ -31,7 +31,9 @@ def main(output=OUTPUT):
         'version': 'SDK bundled', 'sourceURL': 'https://gitee.com/openharmony/third_party_llvm-project',
         'documents': [{'title': 'LLVM NOTICE', 'text': (native / 'llvm/NOTICE').read_text()}]})
     revision = git('rev-parse', 'HEAD')
-    mini = git('rev-parse', 'HEAD', cwd=ROOT / 'deps/submodules/minirtc')
+    marker = ROOT / 'deps/submodules/minirtc/VENDORED_REVISION'
+    mini = (marker.read_text().strip().splitlines()[0] if marker.exists()
+            else git('rev-parse', 'HEAD', cwd=ROOT / 'deps/submodules/minirtc'))
     source = f'https://github.com/Mystyan/crossdesk-custom/tree/{revision}'
     notice = ('CrossDesk HarmonyOS is GPL-3.0-only; MiniRTC is LGPL-3.0-only. Other components retain their licenses.\n'
               'You may modify, rebuild and relink these libraries, then install a HAP signed with your own HarmonyOS key.\n'

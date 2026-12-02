@@ -70,7 +70,6 @@
 先在仓库根目录初始化子模块：
 
 ```sh
-git submodule update --init --recursive
 ```
 
 macOS 命令行示例：
@@ -103,11 +102,11 @@ Release 构建使用 `./gradlew :app:assembleRelease`，默认输出未签名 AP
 - SVT-AV1 编码及 dav1d 解码已在 Android 15 arm64 / 16 KB 模拟器上完成验证，覆盖软件编码、请求硬件加速时的软件回退、码率更新、强制关键帧及 320×192 → 256×144 → 320×192 分辨率切换；两组测试各成功编码并解码 24 帧。这是编解码正确性验证，不代表真机实时编码性能。
 - 依赖静态链接到 `libcrossdesk_android.so`，保留 16 KB ELF / APK 对齐。
 
-修改原生代码后重新运行 Gradle 即可；修改依赖版本或配方时同步检查许可证内容，必要时移除 `.native/packages` 重新构建。MiniRTC 的源码和依赖配方变更直接保存在子模块中；提交时先提交 MiniRTC，再更新主仓库的子模块引用。
+修改原生代码后重新运行 Gradle 即可；修改依赖版本或配方时同步检查许可证内容，必要时移除 `.native/packages` 重新构建。MiniRTC 的源码与依赖配方已内置在 `deps/submodules/minirtc`，随主仓库一起提交，不再需要子模块同步。
 
 ## GitHub Actions
 
-[`Build Android`](../../.github/workflows/build-android.yml) 可在 Actions 页面单独运行，也会被 [`Build and Release`](../../.github/workflows/build.yml) 在分支构建时调用。工作流产出版本号带补丁和日期的 APK，例如 `v1.7.8-2-20261201`：
+[`Build and Release`](../../.github/workflows/build.yml) 中的 `Android arm64` 任务在 Android 源码、公共依赖或发布构建时运行，产出版本号带补丁和日期的 APK，例如 `v1.7.8-2-20261201`：
 
 - 构建 Debug 和未签名 Release APK，并完成包名、版本、ABI、16 KB 对齐、隐私政策和源码资料校验。
 - 使用仓库内的固定密钥 `.github/signing/android/release.keystore`（alias `crossdesk`）签名 Release APK，执行 `zipalign -P 16` 和 `apksigner verify`。
@@ -115,9 +114,7 @@ Release 构建使用 `./gradlew :app:assembleRelease`，默认输出未签名 AP
 
 签名密码位于工作流环境变量中，密钥库随仓库公开。它们用于保证所有自定义版本使用同一签名、可以覆盖安装，不构成安全隔离；正式分发前应迁移到 Actions Secrets，并重新签名全部后续版本。
 
-[`Sign Android Release`](../../.github/workflows/sign-android.yml) 仍保留给上游式的独立签名流程，需要 `ANDROID_KEYSTORE_*` Secrets；本仓库的常规构建不依赖它。
-
-发布由 [`.github/workflows/publish-build.yml`](../../.github/workflows/publish-build.yml) 统一完成：下载构建产物，将签名 APK 改名为 `CrossDesk-v<版本>-android-arm64.apk`，生成 `SHA256SUMS` 和 `version.json`，再创建 Release。客户端从 `https://github.com/Mystyan/crossdesk-custom/releases/latest/download/version.json` 的 `downloads.android-arm64` 读取更新信息。
+发布由同一个 `Build and Release` 运行完成：发布任务下载本次构建的产物，将签名 APK 改名为 `CrossDesk-v<版本>-android-arm64.apk`，生成 `SHA256SUMS` 和 `version.json`，再创建 Release。客户端从 `https://github.com/Mystyan/crossdesk-custom/releases/latest/download/version.json` 的 `downloads.android-arm64` 读取更新信息。
 
 Android 的 `versionName` 仍为 `gradle.properties` 中的 `X.Y.Z`，补丁号只出现在构建产物版本和发布清单中。安装同一基础版本的新补丁后，客户端仍可能根据清单再次提示该补丁版本；需要彻底消除重复提示时，应提升基础版本或同时调整 `versionName` 策略。
 
