@@ -1,0 +1,14 @@
+name: Android patch 6 only
+
+on:
+  push:
+    branches: ["ci/android-6"]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    uses: ./.github/workflows/build-android.yml
+    with:
+      patch: "6"
