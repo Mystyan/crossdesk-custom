@@ -114,7 +114,7 @@ final class AboutPages {
     private void source(){
         LinearLayout content=activity.formPage("source",L10n.tr("源码与构建说明"),this::show);
         LinearLayout info=activity.section(content,L10n.tr("本版本源码与构建说明"));
-        if(catalog.source==null){paragraph(info,L10n.tr("本版本源码信息暂不可用。"),SECONDARY);ui.divider(info);external(info,L10n.tr("项目主页"),"https://github.com/kunkundi/crossdesk");return;}
+        if(catalog.source==null){paragraph(info,L10n.tr("本版本源码信息暂不可用。"),SECONDARY);ui.divider(info);external(info,L10n.tr("项目主页"),"https://github.com/Mystyan/crossdesk-custom");return;}
         String revision=catalog.source.optString("revision","");String tag=catalog.source.isNull("tag")?"":catalog.source.optString("tag","");
         value(info,L10n.tr("源码版本"),tag.isEmpty()?revision.substring(0,Math.min(12,revision.length())):tag);ui.divider(info);
         if(catalog.source.optBoolean("isModified")){paragraph(info,L10n.tr("开发版本包含尚未发布的修改，以下链接为基础版本源码。"),SECONDARY);ui.divider(info);}
@@ -122,7 +122,7 @@ final class AboutPages {
         try{
             List<LicenseCatalog.Document> documents=LicenseCatalog.documents(catalog.source.optJSONArray("buildDocuments"));
             if(!documents.isEmpty())actionLink(info,L10n.tr("构建说明"),()->document(L10n.tr("构建说明"),documents.get(0),this::source));
-            else external(info,L10n.tr("构建说明"),catalog.source.optString("buildInstructionsURL","https://github.com/kunkundi/crossdesk"));
+            else external(info,L10n.tr("构建说明"),catalog.source.optString("buildInstructionsURL","https://github.com/Mystyan/crossdesk-custom"));
         }catch(org.json.JSONException error){paragraph(info,L10n.tr("本版本源码信息暂不可用。"),SECONDARY);}
     }
     private void buildSources(LicenseCatalog.Component item,Runnable back){

@@ -84,7 +84,7 @@ Android 远程会话优先使用系统画中画在切换应用后继续显示画
 
 如对本政策或个人信息处理有疑问，请联系：
 
-邮箱：[junkun.di@hotmail.com](mailto:junkun.di@hotmail.com)
+联系方式：[提交 GitHub Issue](https://github.com/Mystyan/crossdesk-custom/issues)
 
 ---
 
@@ -168,4 +168,4 @@ This policy may be updated as features and services change. Updated text and its
 
 For questions about this policy or the processing of personal information, contact:
 
-Email: [junkun.di@hotmail.com](mailto:junkun.di@hotmail.com)
+Contact: [open a GitHub issue](https://github.com/Mystyan/crossdesk-custom/issues)

@@ -528,7 +528,7 @@ MCP 标签不触发独立的桌面、CLI 或重复 MCP 构建。手动运行入�
 
 | 字段 | 值 |
 | --- | --- |
-| Organization or user | `kunkundi` |
+| Organization or user | `Mystyan` |
 | Repository | `crossdesk` |
 | Workflow filename | `release-mcp.yml` |
 | Environment name | `npm` |

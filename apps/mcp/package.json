@@ -8,7 +8,7 @@
   "author": "DI JUNKUN",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kunkundi/crossdesk.git",
+    "url": "git+https://github.com/Mystyan/crossdesk-custom.git",
     "directory": "apps/mcp"
   },
   "engines": {
