@@ -19,7 +19,7 @@ IceServerConfigIssuer::IceServerConfigIssuer(const nlohmann::json& servers,
     throw std::invalid_argument(
         "Invalid ICE server configuration or credential TTL");
   const std::regex uri(
-      R"(^(stun|turn|turns):(\[[0-9A-Za-z:.%_-]+\]|[A-Za-z0-9._-]+)(:([0-9]{1,5}))?(\?transport=(udp|tcp))?$)");
+      R"(^(stun|turn):(\[[0-9A-Za-z:.%_-]+\]|[A-Za-z0-9._-]+)(:([0-9]{1,5}))?(\?transport=(udp|tcp))?$)");
   std::map<std::string, std::string> seen;
   size_t stun_count = 0, turn_count = 0, url_count = 0;
   for (const auto& entry : servers) {
@@ -34,24 +34,20 @@ IceServerConfigIssuer::IceServerConfigIssuer(const nlohmann::json& servers,
     server.urls = json::array();
     std::string credential_host;
     uint16_t credential_port = 0;
-    bool entry_turn_tls = false;
-    bool entry_turn_seen = false;
     for (const auto& value : urls) {
       if (++url_count > 32 || !value.is_string())
         throw std::invalid_argument("Too many or invalid ICE urls");
       const auto url = value.get<std::string>();
+      if (url.rfind("turns:", 0) == 0)
+        throw std::invalid_argument(
+            "TURN/TLS is not supported by the current libnice backend");
       std::smatch match;
       if (url.size() > 512 || !std::regex_match(url, match, uri))
-        throw std::invalid_argument(
-            "Invalid ICE URL; use stun:, turn: or turns:");
+        throw std::invalid_argument("Invalid ICE URL; use stun: or turn:");
       const bool turn = match[1] != "stun";
-      const bool tls = match[1] == "turns";
       if (!turn && match[5].matched)
         throw std::invalid_argument("Unsupported ICE URL transport");
-      if (tls && match[5].matched && match[6] != "tcp")
-        throw std::invalid_argument("TURN/TLS requires the TCP transport");
-      const int default_port = tls ? 5349 : 3478;
-      const int port = match[4].matched ? std::stoi(match[4]) : default_port;
+      const int port = match[4].matched ? std::stoi(match[4]) : 3478;
       if (port == 0 || port > 65535)
         throw std::invalid_argument("Invalid ICE server port");
       std::string host = match[2];
@@ -64,18 +60,9 @@ IceServerConfigIssuer::IceServerConfigIssuer(const nlohmann::json& servers,
           host.begin(),
           zone == std::string::npos ? host.end() : host.begin() + zone,
           host.begin(), [](unsigned char c) { return std::tolower(c); });
-      if (turn) {
-        if (entry_turn_seen && entry_turn_tls != tls)
-          throw std::invalid_argument(
-              "Do not mix turn: and turns: URLs in one ICE entry");
-        entry_turn_seen = true;
-        entry_turn_tls = tls;
-      }
       const std::string canonical =
-          std::string(tls ? "turns:" : match[1].str() + ":") + host + ":" +
-          std::to_string(port) +
-          (turn ? (tls || match[6] == "tcp" ? "?transport=tcp"
-                                            : "?transport=udp")
+          match[1].str() + ":" + host + ":" + std::to_string(port) +
+          (turn ? (match[6] == "tcp" ? "?transport=tcp" : "?transport=udp")
                 : "");
       if (turn && secret.empty())
         throw std::invalid_argument("TURN endpoint requires a shared secret");
@@ -89,8 +76,6 @@ IceServerConfigIssuer::IceServerConfigIssuer(const nlohmann::json& servers,
       if (turn ? ++turn_count > 8 : ++stun_count > 8)
         throw std::invalid_argument(
             "ICE list exceeds 8 STUN or 8 TURN endpoints");
-      // Credentials are required for every TURN transport. The legacy
-      // single-turn field is only populated from a plain TURN entry below.
       if (turn && credential_host.empty()) {
         credential_host =
             host.front() == '[' ? host.substr(1, host.size() - 2) : host;
@@ -98,7 +83,6 @@ IceServerConfigIssuer::IceServerConfigIssuer(const nlohmann::json& servers,
       }
       server.urls.push_back(canonical);
     }
-    server.turn_tls = entry_turn_seen && entry_turn_tls;
     if (!credential_host.empty())
       server.credentials.emplace(secret, credential_host, credential_port,
                                  ttl_seconds_);
@@ -107,7 +91,7 @@ IceServerConfigIssuer::IceServerConfigIssuer(const nlohmann::json& servers,
 }
 
 nlohmann::json IceServerConfigIssuer::Issue(
-    const std::string& recipient, bool include_turn_tls) const {
+    const std::string& recipient) const {
   using nlohmann::json;
   unsigned char random[16];
   if (RAND_bytes(random, sizeof(random)) != 1)
@@ -127,7 +111,6 @@ nlohmann::json IceServerConfigIssuer::Issue(
               {"expires_at", now + ttl_seconds_},
               {"servers", json::array()}};
   for (const auto& server : servers_) {
-    if (server.turn_tls && !include_turn_tls) continue;
     json entry = {{"urls", server.urls}};
     if (server.credentials) {
       const auto credentials =
@@ -135,7 +118,7 @@ nlohmann::json IceServerConfigIssuer::Issue(
       entry["username"] = credentials.username;
       entry["credential"] = credentials.password;
       entry["expires_at"] = credentials.expires_at;
-      if (!server.turn_tls && !message.contains("turn")) {
+      if (!message.contains("turn")) {
         message["turn"] = {{"host", credentials.host},
                            {"port", credentials.port},
                            {"username", credentials.username},
