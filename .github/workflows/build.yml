@@ -346,6 +346,9 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout code
+        uses: actions/checkout@v5
+
       # Restore compiled Xmake packages instead of fetching and rebuilding them.
       # The key only changes with the dependency graph, so normal pushes hit it.
       - name: Restore xmake dependencies
@@ -359,9 +362,6 @@ jobs:
           key: macos-${{ matrix.cache-key }}-xmake-${{ hashFiles('xmake.lua', 'deps/submodules/xmake.lua', 'deps/submodules/minirtc/xmake.lua', 'deps/submodules/minirtc/thirdparty/**', 'apps/desktop/xmake/**') }}
           restore-keys: |
             macos-${{ matrix.cache-key }}-xmake-
-
-      - name: Checkout code
-        uses: actions/checkout@v5
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -467,6 +467,9 @@ jobs:
       VERSION_NUM: ${{ needs.prepare.outputs.version }}
       XMAKE_GLOBALDIR: D:\xmake_global
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
       - name: Restore xmake dependencies
         id: xmake-cache
         uses: actions/cache@v5
@@ -475,9 +478,6 @@ jobs:
           key: windows-xmake-${{ hashFiles('xmake.lua', 'deps/submodules/xmake.lua', 'deps/submodules/minirtc/xmake.lua', 'deps/submodules/minirtc/thirdparty/**', 'apps/desktop/xmake/**') }}
           restore-keys: |
             windows-xmake-
-
-      - name: Checkout code
-        uses: actions/checkout@v5
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
