@@ -84,17 +84,20 @@
       if (!Array.isArray(urls) || !urls.length) return null;
       for (const url of urls) {
         if (++urlCount > 32 || typeof url !== "string" || url.length > 512) return null;
-        const match = /^(stun|turn):(\[[0-9A-Za-z:.%_-]+\]|[A-Za-z0-9._-]+)(?::([0-9]{1,5}))?(?:\?transport=(udp|tcp))?$/.exec(url);
+        const match = /^(stun|turn|turns):(\[[0-9A-Za-z:.%_-]+\]|[A-Za-z0-9._-]+)(?::([0-9]{1,5}))?(?:\?transport=(udp|tcp))?$/.exec(url);
         if (!match) return null;
         const [, scheme, host, portText, transport] = match;
-        const port = portText === undefined ? 3478 : Number(portText);
+        const tls = scheme === "turns";
+        const port = portText === undefined ? (tls ? 5349 : 3478) : Number(portText);
         if (port < 1 || port > 65535 || host.length + 1 + String(port).length > 255 ||
-            (host.startsWith("[") && !host.includes(":")) || (scheme === "stun" && transport)) return null;
+            (host.startsWith("[") && !host.includes(":")) || (scheme === "stun" && transport) ||
+            (tls && transport && transport !== "tcp")) return null;
         const normalizedHost = host.replace(/^[^%]+/, value => value.toLowerCase());
+        const turn = scheme !== "stun";
         const canonical = `${scheme}:${normalizedHost}:${port}` +
-          (scheme === "turn" ? `?transport=${transport || "udp"}` : "");
+          (turn ? `?transport=${tls ? "tcp" : (transport || "udp")}` : "");
         const server = { urls: [canonical] };
-        if (scheme === "turn") {
+        if (turn) {
           if (![entry.username, entry.credential].every(value =>
               typeof value === "string" && value.length > 0 && value.length <= 512 && !value.includes("\0")) ||
               !Number.isSafeInteger(entry.expires_at) || entry.expires_at <= nowSeconds + 5) return null;
@@ -105,10 +108,10 @@
         const previous = servers.get(canonical);
         if (previous) {
           if (previous.server.username !== server.username || previous.server.credential !== server.credential ||
-              (scheme === "turn" && previous.expiresAt !== entry.expires_at)) return null;
+              (turn && previous.expiresAt !== entry.expires_at)) return null;
           continue;
         }
-        if (scheme === "turn" ? ++turnCount > 8 : ++stunCount > 8) return null;
+        if (turn ? ++turnCount > 8 : ++stunCount > 8) return null;
         servers.set(canonical, { server, expiresAt: entry.expires_at });
       }
     }
