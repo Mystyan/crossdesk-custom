@@ -1,86 +1,74 @@
 {
   "zh-CN": [
-    "连接支持高帧率的被控端时，可在画面设置中选择 120 或 144 FPS。",
-    "桌面端在两端均支持时优先使用 H.265。兼容的浏览器也可接收 H.265 或 AV1 画面。",
-    "在 DeskHub 中可输入 IP 地址或域名，直接添加并连接设备。",
-    "移动端支持外接键盘和鼠标，也可将多点触控传给支持触控的被控端。",
-    "自动开启隐私屏幕和断开连接时锁屏现默认关闭，可在设置中分别开启。"
+    "控制端可选择自动、H.264、H.265 或 AV1 编码；自动模式优先使用双方支持的最高编码，被控端不再单独设置编码。",
+    "新增 IPv6 优先、NAT-PMP/PCP 端口映射和按 NAT 类型自适应的打洞参数，提升复杂网络下的直连成功率。",
+    "网络切换时会立即重新收集并交换 ICE 候选，已有连接可迁移到新网络。",
+    "服务端信令支持 IPv4/IPv6 双栈监听。"
   ],
   "en-US": [
-    "When the host supports high frame rates, you can select 120 or 144 FPS in the session’s video settings.",
-    "Desktop sessions prefer H.265 when both devices support it. Compatible browsers can also receive H.265 or AV1 video.",
-    "In DeskHub, enter an IP address or hostname to add a device and connect to it directly.",
-    "On mobile, you can use an external keyboard and mouse or send multi-touch input to a compatible host.",
-    "The automatic privacy screen and locking the host on disconnect are now off by default. You can enable either option in Settings."
+    "Controllers can choose Auto, H.264, H.265, or AV1. Auto uses the highest codec supported by both peers, and hosts no longer configure a codec separately.",
+    "IPv6 preference, NAT-PMP/PCP port mapping, and NAT-type-adaptive hole punching improve direct connections on difficult networks.",
+    "When the network changes, ICE candidates are re-gathered and exchanged immediately so existing sessions can migrate.",
+    "The signaling server now listens on dual-stack IPv4/IPv6."
   ],
   "zh-Hant": [
-    "連線至支援高幀率的被控端時，可在畫面設定中選擇 120 或 144 FPS。",
-    "兩端皆支援時，桌面端會優先使用 H.265。相容的瀏覽器也能接收 H.265 或 AV1 畫面。",
-    "在 DeskHub 中輸入 IP 位址或主機名稱，即可新增裝置並直接連線。",
-    "行動裝置支援外接鍵盤和滑鼠，也能將多點觸控輸入傳送至相容的被控端。",
-    "自動開啟隱私畫面和中斷連線時鎖定螢幕現已預設關閉，可在設定中分別開啟。"
+    "控制端可選擇自動、H.264、H.265 或 AV1 編碼；自動模式優先使用雙方支援的最高編碼，被控端不再單獨設定編碼。",
+    "新增 IPv6 優先、NAT-PMP/PCP 連接埠對映和依 NAT 類型自適應的打洞參數，提升複雜網路下的直連成功率。",
+    "網路切換時會立即重新收集並交換 ICE 候選，既有連線可遷移到新網路。",
+    "服務端信令支援 IPv4/IPv6 雙棧監聽。"
   ],
   "ru-RU": [
-    "Если удалённое устройство поддерживает высокую частоту кадров, в настройках изображения можно выбрать 120 или 144 кадра/с.",
-    "Настольный клиент предпочитает H.265, когда его поддерживают оба устройства. Совместимые браузеры также могут принимать видео в H.265 или AV1.",
-    "В DeskHub можно ввести IP-адрес или имя хоста, чтобы добавить устройство и подключиться к нему напрямую.",
-    "На мобильном устройстве можно использовать внешнюю клавиатуру и мышь, а также передавать мультитач-ввод на совместимое удалённое устройство.",
-    "Автоматическое включение экрана конфиденциальности и блокировка при отключении теперь по умолчанию выключены. Эти функции можно включить по отдельности в настройках."
+    "Контроллер может выбрать Auto, H.264, H.265 или AV1. В режиме Auto используется лучший кодек, поддерживаемый обеими сторонами; управляемый хост больше не задаёт кодек отдельно.",
+    "Приоритет IPv6, сопоставление портов NAT-PMP/PCP и адаптивные параметры пробивки NAT повышают успешность прямых подключений в сложных сетях.",
+    "При смене сети ICE-кандидаты сразу собираются и передаются заново, поэтому существующая сессия может перейти на новую сеть.",
+    "Сервер сигнализации теперь слушает IPv4/IPv6 в режиме dual-stack."
   ],
   "ja": [
-    "接続先が高フレームレートに対応している場合、セッションの映像設定で 120 FPS または 144 FPS を選択できます。",
-    "デスクトップ版では、両方の端末が対応していれば H.265 を優先します。対応ブラウザーでも H.265 または AV1 の映像を受信できます。",
-    "DeskHub で IP アドレスまたはホスト名を入力して、デバイスを追加し、直接接続できるようになりました。",
-    "モバイル版では外付けキーボードとマウスを使用でき、対応する接続先にはマルチタッチ入力も送信できます。",
-    "プライバシースクリーンの自動有効化と切断時の画面ロックは、既定でオフになりました。設定で個別に有効にできます。"
+    "コントローラー側で自動・H.264・H.265・AV1 を選択できます。自動では双方が対応する最高コーデックを使用し、ホスト側では個別に設定しません。",
+    "IPv6 優先、NAT-PMP/PCP ポートマッピング、NAT 種別に応じた穴あけパラメータにより、複雑なネットワークでの直接接続率が向上します。",
+    "ネットワーク切り替え時に ICE 候補を再収集して即座に交換するため、既存セッションを新しいネットワークへ移行できます。",
+    "シグナリングサーバーが IPv4/IPv6 デュアルスタックで待ち受けます。"
   ],
   "ko": [
-    "원격 기기가 높은 프레임 속도를 지원하면 세션의 화면 설정에서 120 FPS 또는 144 FPS를 선택할 수 있습니다.",
-    "데스크톱 앱은 양쪽 기기가 모두 지원할 때 H.265를 우선 사용합니다. 호환되는 브라우저에서도 H.265 또는 AV1 영상을 받을 수 있습니다.",
-    "DeskHub에서 IP 주소나 호스트 이름을 입력해 기기를 추가하고 직접 연결할 수 있습니다.",
-    "모바일 기기에서 외장 키보드와 마우스를 사용하고, 호환되는 원격 기기에 멀티터치 입력을 보낼 수 있습니다.",
-    "개인 정보 보호 화면 자동 켜기와 연결 종료 시 화면 잠금은 이제 기본적으로 꺼져 있습니다. 설정에서 각각 켤 수 있습니다."
+    "컨트롤러에서 자동, H.264, H.265, AV1을 선택할 수 있습니다. 자동 모드는 양쪽이 지원하는 최고 코덱을 사용하며, 호스트는 별도로 코덱을 설정하지 않습니다.",
+    "IPv6 우선, NAT-PMP/PCP 포트 매핑, NAT 유형 적응형 홀 펀칭으로 복잡한 네트워크에서 직접 연결 성공률이 향상됩니다.",
+    "네트워크가 바뀌면 ICE 후보를 즉시 다시 수집·교환하여 기존 세션이 새 네트워크로 이동할 수 있습니다.",
+    "시그널링 서버가 IPv4/IPv6 듀얼 스택으로 수신 대기합니다."
   ],
   "de": [
-    "Unterstützt das entfernte Gerät hohe Bildraten, lassen sich in den Bildeinstellungen der Sitzung 120 oder 144 FPS auswählen.",
-    "Die Desktop-App bevorzugt H.265, wenn beide Geräte den Codec unterstützen. Kompatible Browser können Videos auch in H.265 oder AV1 empfangen.",
-    "In DeskHub können Sie ein Gerät über seine IP-Adresse oder seinen Hostnamen hinzufügen und direkt eine Verbindung herstellen.",
-    "Auf Mobilgeräten können Sie eine externe Tastatur und Maus verwenden und Multitouch-Eingaben an kompatible Geräte senden.",
-    "Der automatische Sichtschutz und das Sperren des entfernten Geräts beim Trennen der Verbindung sind jetzt standardmäßig ausgeschaltet. Beide Optionen lassen sich in den Einstellungen einzeln aktivieren."
+    "Steuernde Geräte können Automatisch, H.264, H.265 oder AV1 wählen. Automatisch nutzt den höchsten von beiden Seiten unterstützten Codec; der gesteuerte Host legt keinen Codec mehr separat fest.",
+    "IPv6-Bevorzugung, NAT-PMP/PCP-Portzuordnung und NAT-typabhängige Hole-Punching-Parameter verbessern direkte Verbindungen in schwierigen Netzen.",
+    "Bei einem Netzwerkwechsel werden ICE-Kandidaten sofort neu gesammelt und ausgetauscht, sodass bestehende Sitzungen in das neue Netz wechseln können.",
+    "Der Signalisierungsserver lauscht jetzt auf IPv4/IPv6 im Dual-Stack."
   ],
   "fr": [
-    "Si l’appareil distant prend en charge les fréquences d’images élevées, vous pouvez choisir 120 ou 144 images/s dans les réglages vidéo de la session.",
-    "L’application de bureau privilégie H.265 lorsque les deux appareils le prennent en charge. Les navigateurs compatibles peuvent aussi recevoir de la vidéo en H.265 ou en AV1.",
-    "Dans DeskHub, saisissez une adresse IP ou un nom d’hôte pour ajouter un appareil et vous y connecter directement.",
-    "Sur mobile, vous pouvez utiliser un clavier et une souris externes ou transmettre les gestes multitouch à un appareil distant compatible.",
-    "L’activation automatique de l’écran de confidentialité et le verrouillage à la déconnexion sont désormais désactivés par défaut. Chaque option peut être activée séparément dans les réglages."
+    "Le contrôleur peut choisir Auto, H.264, H.265 ou AV1. Le mode Auto utilise le meilleur codec pris en charge par les deux côtés ; l’hôte contrôlé ne configure plus de codec séparément.",
+    "La priorité IPv6, le mappage de ports NAT-PMP/PCP et le perçage adaptatif au type de NAT améliorent les connexions directes sur les réseaux difficiles.",
+    "Lors d’un changement de réseau, les candidats ICE sont immédiatement recollectés et échangés afin que la session existante puisse migrer.",
+    "Le serveur de signalisation écoute désormais en double pile IPv4/IPv6."
   ],
   "es": [
-    "Si el equipo remoto admite altas tasas de fotogramas, puedes elegir 120 o 144 FPS en los ajustes de vídeo de la sesión.",
-    "La aplicación de escritorio da prioridad a H.265 si ambos equipos lo admiten. Los navegadores compatibles también pueden recibir vídeo en H.265 o AV1.",
-    "En DeskHub, introduce una dirección IP o un nombre de host para añadir un dispositivo y conectarte directamente.",
-    "En dispositivos móviles puedes usar un teclado y un ratón externos o enviar gestos multitáctiles a un equipo remoto compatible.",
-    "La pantalla de privacidad automática y el bloqueo al desconectar ahora están desactivados de forma predeterminada. Puedes activar cada opción por separado en los ajustes."
+    "El controlador puede elegir Automático, H.264, H.265 o AV1. El modo automático usa el mejor códec compatible con ambas partes; el equipo controlado ya no configura un códec por separado.",
+    "La prioridad IPv6, la asignación de puertos NAT-PMP/PCP y los parámetros de perforación adaptados al tipo de NAT mejoran las conexiones directas en redes difíciles.",
+    "Al cambiar de red se vuelven a recopilar e intercambiar los candidatos ICE de inmediato, por lo que la sesión existente puede migrar.",
+    "El servidor de señalización ahora escucha en doble pila IPv4/IPv6."
   ],
   "pt-BR": [
-    "Se o dispositivo remoto aceitar altas taxas de quadros, você pode escolher 120 ou 144 FPS nas configurações de vídeo da sessão.",
-    "O aplicativo para computador dá preferência ao H.265 quando os dois dispositivos são compatíveis. Navegadores compatíveis também podem receber vídeo em H.265 ou AV1.",
-    "No DeskHub, digite o endereço IP ou o nome do host para adicionar um dispositivo e se conectar diretamente a ele.",
-    "No celular ou tablet, você pode usar um teclado e um mouse externos ou enviar gestos multitoque a um dispositivo remoto compatível.",
-    "A ativação automática da tela de privacidade e o bloqueio ao desconectar agora vêm desativados por padrão. Você pode ativar cada opção separadamente nas configurações."
+    "O controlador pode escolher Automático, H.264, H.265 ou AV1. O modo automático usa o melhor codec compatível com os dois lados; o host controlado não configura mais um codec separadamente.",
+    "Prioridade IPv6, mapeamento de portas NAT-PMP/PCP e parâmetros de hole punching adaptados ao tipo de NAT melhoram conexões diretas em redes difíceis.",
+    "Ao trocar de rede, os candidatos ICE são coletados e trocados imediatamente, permitindo que a sessão existente migre.",
+    "O servidor de sinalização agora escuta em pilha dupla IPv4/IPv6."
   ],
   "tr": [
-    "Uzak cihaz yüksek kare hızlarını destekliyorsa oturumun görüntü ayarlarında 120 veya 144 FPS seçebilirsiniz.",
-    "Masaüstü uygulaması, her iki cihaz da destekliyorsa H.265’i tercih eder. Uyumlu tarayıcılar da H.265 veya AV1 video alabilir.",
-    "DeskHub’da IP adresini veya ana makine adını girerek bir cihaz ekleyebilir ve cihaza doğrudan bağlanabilirsiniz.",
-    "Mobil cihazlarda harici klavye ve fare kullanabilir, uyumlu bir uzak cihaza çoklu dokunma girdisi gönderebilirsiniz.",
-    "Gizlilik ekranının otomatik açılması ve bağlantı kesildiğinde ekranın kilitlenmesi artık varsayılan olarak kapalıdır. Her birini Ayarlar’dan ayrı ayrı açabilirsiniz."
+    "Denetleyici Otomatik, H.264, H.265 veya AV1 seçebilir. Otomatik mod, iki tarafın da desteklediği en yüksek kodeği kullanır; denetlenen cihaz artık ayrıca kodek ayarlamaz.",
+    "IPv6 önceliği, NAT-PMP/PCP bağlantı noktası eşleme ve NAT türüne uyarlanan delik açma parametreleri zor ağlarda doğrudan bağlantı başarısını artırır.",
+    "Ağ değiştiğinde ICE adayları hemen yeniden toplanıp paylaşılır; mevcut oturum yeni ağa taşınabilir.",
+    "Sinyal sunucusu artık IPv4/IPv6 çift yığın üzerinde dinliyor."
   ],
   "he": [
-    "אם המכשיר המרוחק תומך בקצב פריימים גבוה, אפשר לבחור 120 או 144 פריימים לשנייה בהגדרות הווידאו של החיבור.",
-    "יישום שולחן העבודה מעדיף H.265 כששני המכשירים תומכים בו. גם דפדפנים תואמים יכולים לקבל וידאו בקידוד H.265 או AV1.",
-    "ב־DeskHub אפשר להזין כתובת IP או שם מארח כדי להוסיף מכשיר ולהתחבר אליו ישירות.",
-    "במכשיר נייד אפשר להשתמש במקלדת ובעכבר חיצוניים ולהעביר קלט רב־מגע למכשיר מרוחק תואם.",
-    "הפעלה אוטומטית של מסך הפרטיות ונעילת המכשיר המרוחק בעת ניתוק כבויות כעת כברירת מחדל. אפשר להפעיל כל אחת מהאפשרויות בנפרד בהגדרות."
+    "השולט יכול לבחור אוטומטי, H.264, H.265 או AV1. במצב אוטומטי משתמשים בקודק הגבוה שהשני הצדדים תומכים בו; המכשיר הנשלט כבר לא מגדיר קודק בנפרד.",
+    "עדיפות IPv6, מיפוי פורטים NAT-PMP/PCP ופרמטרי חירור המותאמים לסוג ה-NAT משפרים חיבורים ישירים ברשתות מאתגרות.",
+    "בעת החלפת רשת אוספים ומחליפים מועמדי ICE מיד, כך שהחיבור הקיים יכול לעבור לרשת החדשה.",
+    "שרת האיתות מאזין כעת ב-IPv4/IPv6 בדו-סטאק."
   ]
 }
