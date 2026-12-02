@@ -97,7 +97,7 @@ Set `CROSSDESK_MACOS_KEYCHAIN` to use a custom keychain containing both signing 
 
 ### Signing and notarization in GitHub Actions
 
-The [Build and Release workflow](../.github/workflows/build.yml) automatically signs, notarizes and staples macOS installers for `v*` release tags. Manual runs can enable `sign_macos`; ordinary branch pushes and unchecked manual runs retain ad-hoc signing. Each architecture is processed on its own runner. Signed builds upload their normal artifacts only after notarization and Gatekeeper verification succeed; missing secrets or notarization failures block publication.
+The [Build and Release workflow](../.github/workflows/build.yml) automatically signs, notarizes and staples macOS installers for `custom-v*` release tags. Releases triggered by a client version change on `main` keep ad-hoc signing. Each architecture is processed on its own runner. Signed builds upload their normal artifacts only after notarization and Gatekeeper verification succeed; missing secrets or notarization failures block publication.
 
 In **Keychain Access → My Certificates**, export the `Developer ID Application` and `Developer ID Installer` identities **with their private keys** into two `.p12` files, using the same export password for both. A `.cer` file alone is insufficient. Keep these files outside the repository, for example `~/Downloads/crossdesk-application.p12` and `~/Downloads/crossdesk-installer.p12`.
 
