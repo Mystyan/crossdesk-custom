@@ -1,0 +1,860 @@
+diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
+index e2c71db..6be7845 100644
+--- a/src/ice/ice_agent.cpp
++++ b/src/ice/ice_agent.cpp
+@@ -6,6 +6,9 @@
+ #include <cassert>
+ #include <charconv>
+ #include <cstdlib>
++#include <cstring>
++#include <exception>
++#include <map>
+ #include <optional>
+ #include <string_view>
+ #include <utility>
+@@ -16,6 +19,7 @@
+ #include "log.h"
+ #include "nice/interfaces.h"
+ #include "nice/punch.h"
++#include "turn_tls_proxy.h"
+ 
+ // Keep g_networking_init's Windows resolver macros out of public headers.
+ #include <gio/gnetworking.h>
+@@ -153,6 +157,9 @@ IceAgent::~IceAgent() {
+     g_object_unref(agent);
+   }
+ 
++  // Stop loopback bridges only after libnice has released its TURN TCP sockets.
++  turn_tls_proxies_.clear();
++
+ #ifdef SAVE_IO_STREAM
+   if (file_in_) {
+     fflush(file_in_);
+@@ -451,8 +458,35 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+ 
+     if (IsTurnEnabled(turn_mode_)) {
+       bool relay_registered = false;
++      // One loopback TLS bridge serves every URL with the same endpoint.
++      std::map<std::string, uint16_t> tls_bridges;
+       for (const auto& server :
+            ResolveTurnServerEndpoints(ice_config_, turn_mode_)) {
++        if (server.tls) {
++          const auto key = server.host + ":" + std::to_string(server.port);
++          auto bridge = tls_bridges.find(key);
++          if (bridge == tls_bridges.end()) {
++            try {
++              auto proxy =
++                  std::make_unique<TurnTlsProxy>(server.host, server.port);
++              if (!proxy->Start()) {
++                LOG_WARN("TURN/TLS bridge unavailable for [{}:{}]",
++                         server.host, server.port);
++                continue;
++              }
++              bridge = tls_bridges.emplace(key, proxy->local_port()).first;
++              turn_tls_proxies_.push_back(std::move(proxy));
++            } catch (const std::exception& error) {
++              LOG_WARN("TURN/TLS bridge failed for [{}:{}]: {}", server.host,
++                       server.port, error.what());
++              continue;
++            }
++          }
++          relay_registered |= AddTurnRelay(
++              agent, stream_id_, "127.0.0.1", bridge->second, server.username,
++              server.password, NICE_RELAY_TYPE_TURN_TCP);
++          continue;
++        }
+         const auto type =
+             server.tcp ? NICE_RELAY_TYPE_TURN_TCP : NICE_RELAY_TYPE_TURN_UDP;
+         relay_registered |=
+@@ -788,9 +822,43 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
+       upgrade && SupportsP2pEnhancement(remote_sdp) &&
+       g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
+                                    "stun-servers"));
++  // A single relay selection keeps looking for a direct pair for one minute.
++  // Periodic windows then repeat for the lifetime of this ICE generation, with
++  // a growing cooldown so idle sessions do not probe at full rate.
++  uint32_t upgrade_window_ms = 0;
++  uint32_t upgrade_interval_ms = 0;
++  if (upgrade) {
++    upgrade_window_ms = 60000;
++#if defined(__ANDROID__) || defined(__OHOS__) || \
++    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
++    upgrade_interval_ms = 120000;
++#else
++    upgrade_interval_ms = 60000;
++#endif
++    const auto read_env = [](const char* name, uint32_t minimum,
++                             uint32_t maximum, uint32_t& target) {
++      const char* value = std::getenv(name);
++      if (!value) return;
++      uint32_t parsed = 0;
++      const char* end = value + std::strlen(value);
++      const auto result = std::from_chars(value, end, parsed);
++      if (result.ec == std::errc{} && result.ptr == end &&
++          parsed >= minimum && parsed <= maximum)
++        target = parsed;
++    };
++    read_env("MINIRTC_RELAY_UPGRADE_WINDOW_MS", 1000, 60000,
++             upgrade_window_ms);
++    read_env("MINIRTC_RELAY_UPGRADE_INTERVAL_MS", 0, 300000,
++             upgrade_interval_ms);
++  }
+   if (has_upgrade_extension) {
+-    g_object_set(agent_.load(), "relay-upgrade-timeout", upgrade ? 30000u : 0u,
++    g_object_set(agent_.load(), "relay-upgrade-timeout", upgrade_window_ms,
+                  nullptr);
++    if (g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
++                                     "relay-upgrade-interval")) {
++      g_object_set(agent_.load(), "relay-upgrade-interval",
++                   upgrade_interval_ms, nullptr);
++    }
+   }
+   // Hash the ordered ICE generation so both peers can correlate diagnostics.
+   const auto generation =
+@@ -810,11 +878,12 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
+       punch_remote_supported_ && SupportsUdpPunchRetry(remote_sdp);
+   LOG_DEBUG(
+       "ICE punch session={:016x} event=negotiated sdp_role={} "
+-      "upgrade_window_ms={} peer_upgrade={} forced_relay={} reliable={} "
+-      "local_support={} peer_support={} enabled={} retry={}",
+-      log_id, punch_offer_peer_ ? "offer" : "answer", upgrade ? 30000 : 0,
+-      SupportsRelayUpgrade(remote_sdp), IsTurnForced(turn_mode_),
+-      use_reliable_ice_, local_punch, peer_punch,
++      "upgrade_window_ms={} upgrade_interval_ms={} peer_upgrade={} "
++      "forced_relay={} reliable={} local_support={} peer_support={} "
++      "enabled={} retry={}",
++      log_id, punch_offer_peer_ ? "offer" : "answer", upgrade_window_ms,
++      upgrade_interval_ms, SupportsRelayUpgrade(remote_sdp),
++      IsTurnForced(turn_mode_), use_reliable_ice_, local_punch, peer_punch,
+       punch_remote_supported_.load(), punch_retry_supported_.load());
+   int ret = nice_agent_parse_remote_sdp(agent_, fingerprints->sdp.c_str());
+   if (ret >= 0) {
+diff --git a/src/ice/ice_agent.h b/src/ice/ice_agent.h
+index b9a6c8e..309d255 100644
+--- a/src/ice/ice_agent.h
++++ b/src/ice/ice_agent.h
+@@ -17,6 +17,7 @@
+ #include <cstring>
+ #include <functional>
+ #include <iostream>
++#include <memory>
+ #include <mutex>
+ #include <queue>
+ #include <thread>
+@@ -71,6 +72,8 @@ typedef struct {
+   void* user_ptr_2_;
+ } UserPtrSt;
+ 
++class TurnTlsProxy;
++
+ class IceAgent {
+  public:
+   void SetDirectErrorCallback(
+@@ -122,6 +125,7 @@ class IceAgent {
+   bool enable_srtp_ = true;
+ 
+   IceServerConfiguration ice_config_;
++  std::vector<std::unique_ptr<TurnTlsProxy>> turn_tls_proxies_;
+   DirectIcePolicy direct_policy_;
+   std::function<void(MiniRtcDirectError)> direct_error_;
+ 
+diff --git a/src/ice/ice_server_config.h b/src/ice/ice_server_config.h
+index c8bd6f8..ef9912b 100644
+--- a/src/ice/ice_server_config.h
++++ b/src/ice/ice_server_config.h
+@@ -28,6 +28,7 @@ struct IceServerEndpoint {
+   uint16_t port = 3478;
+   bool turn = false;
+   bool tcp = false;
++  bool tls = false;
+   std::string username;
+   std::string password;
+   int64_t expires_at = 0;
+@@ -42,14 +43,18 @@ inline int64_t IceUnixTime() {
+ inline bool ParseIceServerUrl(const std::string& url,
+                               IceServerEndpoint& result) {
+   static const std::regex uri(
+-      R"(^(stun|turn):(\[[0-9A-Za-z:.%_-]+\]|[A-Za-z0-9._-]+)(:([0-9]{1,5}))?(\?transport=(udp|tcp))?$)");
++      R"(^(stun|turn|turns):(\[[0-9A-Za-z:.%_-]+\]|[A-Za-z0-9._-]+)(:([0-9]{1,5}))?(\?transport=(udp|tcp))?$)");
+   std::smatch match;
+   if (url.size() > 512 || !std::regex_match(url, match, uri)) return false;
+   IceServerEndpoint endpoint;
+   endpoint.turn = match[1] != "stun";
+-  endpoint.tcp = match[6] == "tcp";
++  endpoint.tls = match[1] == "turns";
++  // TURN/TLS runs over TCP; a plain UDP transport cannot be requested.
++  endpoint.tcp = endpoint.tls || match[6] == "tcp";
+   if (!endpoint.turn && match[5].matched) return false;
+-  const auto port = match[4].matched ? std::stoi(match[4]) : 3478;
++  if (endpoint.tls && match[6].matched && match[6] != "tcp") return false;
++  const auto default_port = endpoint.tls ? 5349 : 3478;
++  const auto port = match[4].matched ? std::stoi(match[4]) : default_port;
+   endpoint.host = match[2];
+   if (port < 1 || port > 65535 ||
+       endpoint.host.size() + 1 + std::to_string(port).size() > 255)
+@@ -116,9 +121,11 @@ inline bool ParseIceServerConfiguration(const nlohmann::json& ice,
+       if (++url_count > 32 || !url.is_string()) return false;
+       IceServerEndpoint endpoint;
+       if (!ParseIceServerUrl(url.get<std::string>(), endpoint)) return false;
+-      const auto key = std::string(endpoint.turn ? "turn/" : "stun/") +
++      const auto key = std::string(endpoint.turn
++                                       ? (endpoint.tls ? "turns/" : "turn/")
++                                       : "stun/") +
+                        StunEndpoint{endpoint.host, endpoint.port}.ToString() +
+-                       (endpoint.tcp ? "/tcp" : "/udp");
++                       (endpoint.tls ? "/tls" : (endpoint.tcp ? "/tcp" : "/udp"));
+       if (endpoint.turn) {
+         if (!server.contains("username") || !server["username"].is_string() ||
+             !server.contains("credential") ||
+diff --git a/src/ice/ice_server_resolver.h b/src/ice/ice_server_resolver.h
+index 93d6c57..a0b6f04 100644
+--- a/src/ice/ice_server_resolver.h
++++ b/src/ice/ice_server_resolver.h
+@@ -64,15 +64,21 @@ inline std::vector<IceServerEndpoint> ResolveTurnServerEndpoints(
+     const IceServerConfiguration& config, MiniRtcTurnMode mode) {
+   std::map<std::string, std::vector<std::string>> hosts;
+   std::vector<const IceServerEndpoint*> endpoints;
++  std::vector<IceServerEndpoint> result;
+   for (const auto& server : config.servers) {
+     if (!config.Fresh()) return {};
+     if (!IceTurnTransportAllowed(server, mode)) continue;
++    // TLS endpoints keep their hostname for SNI and certificate checks. The
++    // loopback bridge resolves them when libnice asks for a relay.
++    if (server.tls) {
++      if (result.size() < kMaxTurnEndpoints) result.push_back(server);
++      continue;
++    }
+     auto [host, inserted] = hosts.try_emplace(server.host);
+     if (inserted) host->second = ResolveTurnServerAddresses(server.host);
+     endpoints.push_back(&server);
+   }
+   if (!config.Fresh()) return {};
+-  std::vector<IceServerEndpoint> result;
+   // Give every configured URL its first address before adding DNS alternatives.
+   // UDP and TCP each occupy one of libnice's eight TURN slots.
+   for (size_t address = 0; address < 4 && result.size() < kMaxTurnEndpoints;
+diff --git a/src/ice/punch_config.cpp b/src/ice/punch_config.cpp
+index 047abe4..d318a60 100644
+--- a/src/ice/punch_config.cpp
++++ b/src/ice/punch_config.cpp
+@@ -25,6 +25,14 @@ PunchConfig ReadPunchConfig(const std::function<std::string(const char*)>& get,
+   PunchConfig c;
+   if (!platform_supported) return c;
+   c.mode = PunchMode::PoolWide;
++#if defined(__ANDROID__) || defined(__OHOS__) || \
++    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
++  // Battery-powered links get a smaller probe pool and gentler pacing. Both
++  // sides negotiate these values, so mixed platforms still agree on a budget.
++  c.pool_size = 64;
++  c.probe_pps = 96;
++  c.burst_packets = 6;
++#endif
+   struct Field {
+     const char* name;
+     uint32_t PunchConfig::* member;
+diff --git a/src/ice/turn_tls_proxy.cpp b/src/ice/turn_tls_proxy.cpp
+new file mode 100644
+index 0000000..60e0ce6
+--- /dev/null
++++ b/src/ice/turn_tls_proxy.cpp
+@@ -0,0 +1,294 @@
++#include "turn_tls_proxy.h"
++
++#include <asio.hpp>
++#include <asio/ssl.hpp>
++#include <asio/ssl/host_name_verification.hpp>
++#include <openssl/ssl.h>
++#include <openssl/x509v3.h>
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cstdint>
++#include <exception>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <utility>
++#include <vector>
++
++#include "log.h"
++#include "ws_client.h"
++
++namespace minirtc {
++namespace {
++
++using tcp = asio::ip::tcp;
++
++// Keep one dispatch bounded so media and signaling are not starved.
++constexpr size_t kRelayBufferSize = 16 * 1024;
++
++class TlsConnection : public std::enable_shared_from_this<TlsConnection> {
++ public:
++  TlsConnection(asio::io_context& io, asio::ssl::context& tls_context,
++                std::string host, uint16_t port)
++      : resolver_(io),
++        tls_stream_(io, tls_context),
++        local_(io),
++        host_(std::move(host)),
++        port_(std::to_string(port)),
++        uri_("wss://" + host_ + ":" + port_) {}
++
++  void Start(tcp::socket local_socket) {
++    local_ = std::move(local_socket);
++    asio::error_code error;
++    local_.set_option(tcp::no_delay(true), error);
++
++    tls_stream_.set_verify_callback(
++        [this](bool preverified, asio::ssl::verify_context& context) {
++          return Verify(preverified, context);
++        });
++    SSL_set_tlsext_host_name(tls_stream_.native_handle(), host_.c_str());
++
++    auto self = shared_from_this();
++    resolver_.async_resolve(
++        host_, port_,
++        [self](const asio::error_code& error,
++               const tcp::resolver::results_type& results) {
++          if (error) {
++            self->Fail("resolve", error);
++            return;
++          }
++          asio::async_connect(
++              self->tls_stream_.next_layer(), results,
++              [self](const asio::error_code& error, const tcp::endpoint&) {
++                if (error) {
++                  self->Fail("connect", error);
++                  return;
++                }
++                self->tls_stream_.async_handshake(
++                    asio::ssl::stream_base::client,
++                    [self](const asio::error_code& error) {
++                      if (error) {
++                        self->Fail("handshake", error);
++                        return;
++                      }
++                      self->PumpLocalToTls();
++                      self->PumpTlsToLocal();
++                    });
++              });
++        });
++  }
++
++  void Close() {
++    if (closed_.exchange(true)) return;
++    asio::error_code error;
++    if (local_.is_open()) {
++      local_.shutdown(tcp::socket::shutdown_both, error);
++      local_.close(error);
++    }
++    auto& remote = tls_stream_.next_layer();
++    if (remote.is_open()) {
++      remote.shutdown(tcp::socket::shutdown_both, error);
++      remote.close(error);
++    }
++  }
++
++ private:
++  bool Verify(bool preverified, asio::ssl::verify_context& context) {
++    if (!preverified &&
++        WsClient::VerifyTlsWithSystemTrust(context.native_handle(), uri_))
++      return true;
++    if (!preverified) {
++      WsClient::LogTlsVerificationError(context.native_handle());
++      return false;
++    }
++    // A trusted chain alone does not authenticate the configured endpoint.
++    if (!asio::ssl::host_name_verification(host_)(preverified, context)) {
++      X509_STORE_CTX_set_error(context.native_handle(),
++                               X509_V_ERR_HOSTNAME_MISMATCH);
++      WsClient::LogTlsVerificationError(context.native_handle());
++      return false;
++    }
++    return true;
++  }
++
++  void Fail(const char* stage, const asio::error_code& error) {
++    LOG_DEBUG("TURN/TLS {} failed for [{}:{}]: {}", stage, host_, port_,
++              error.message());
++    Close();
++  }
++
++  void PumpLocalToTls() {
++    if (closed_.load()) return;
++    auto self = shared_from_this();
++    local_.async_read_some(
++        asio::buffer(local_buffer_),
++        [self](const asio::error_code& error, size_t length) {
++          if (error) {
++            self->Close();
++            return;
++          }
++          asio::async_write(
++              self->tls_stream_, asio::buffer(self->local_buffer_, length),
++              [self](const asio::error_code& error, size_t) {
++                if (error) {
++                  self->Close();
++                  return;
++                }
++                self->PumpLocalToTls();
++              });
++        });
++  }
++
++  void PumpTlsToLocal() {
++    if (closed_.load()) return;
++    auto self = shared_from_this();
++    tls_stream_.async_read_some(
++        asio::buffer(tls_buffer_),
++        [self](const asio::error_code& error, size_t length) {
++          if (error) {
++            self->Close();
++            return;
++          }
++          asio::async_write(
++              self->local_, asio::buffer(self->tls_buffer_, length),
++              [self](const asio::error_code& error, size_t) {
++                if (error) {
++                  self->Close();
++                  return;
++                }
++                self->PumpTlsToLocal();
++              });
++        });
++  }
++
++  tcp::resolver resolver_;
++  asio::ssl::stream<tcp::socket> tls_stream_;
++  tcp::socket local_;
++  std::string host_;
++  std::string port_;
++  std::string uri_;
++  std::atomic<bool> closed_{false};
++  std::array<char, kRelayBufferSize> local_buffer_{};
++  std::array<char, kRelayBufferSize> tls_buffer_{};
++};
++
++}  // namespace
++
++class TurnTlsProxy::Impl {
++ public:
++  Impl(std::string host, uint16_t port)
++      : host_(std::move(host)),
++        port_(port),
++        tls_context_(asio::ssl::context::tls_client),
++        acceptor_(io_) {}
++
++  ~Impl() { Stop(); }
++
++  bool Start() {
++    if (started_.exchange(true)) return true;
++
++    asio::error_code error;
++    tls_context_.set_options(
++        asio::ssl::context::default_workarounds |
++            asio::ssl::context::no_sslv2 |
++            asio::ssl::context::no_sslv3 |
++            asio::ssl::context::single_dh_use,
++        error);
++    tls_context_.set_verify_mode(asio::ssl::verify_peer, error);
++    try {
++      WsClient::LoadTlsSystemRootCertificates(tls_context_.native_handle());
++    } catch (const std::exception& exception) {
++      LOG_WARN("TURN/TLS trust store unavailable: {}", exception.what());
++      return false;
++    }
++
++    tcp::endpoint endpoint(asio::ip::make_address("127.0.0.1", error), 0);
++    if (error) return false;
++    acceptor_.open(endpoint.protocol(), error);
++    if (error) return false;
++    acceptor_.set_option(tcp::acceptor::reuse_address(true), error);
++    acceptor_.bind(endpoint, error);
++    if (error) return false;
++    acceptor_.listen(asio::socket_base::max_listen_connections, error);
++    if (error) return false;
++    local_port_ = acceptor_.local_endpoint(error).port();
++    if (error || local_port_ == 0) return false;
++
++    DoAccept();
++    thread_ = std::thread([this]() { io_.run(); });
++    LOG_DEBUG("TURN/TLS bridge 127.0.0.1:{} -> [{}:{}]", local_port_, host_,
++              port_);
++    return true;
++  }
++
++  void Stop() {
++    if (stopped_.exchange(true)) return;
++    io_.stop();
++    if (thread_.joinable()) thread_.join();
++
++    asio::error_code error;
++    acceptor_.close(error);
++    std::lock_guard<std::mutex> lock(connections_mutex_);
++    for (auto& item : connections_) {
++      if (auto connection = item.lock()) connection->Close();
++    }
++    connections_.clear();
++  }
++
++  uint16_t local_port() const { return local_port_; }
++
++ private:
++  void DoAccept() {
++    acceptor_.async_accept(
++        [this](const asio::error_code& error, tcp::socket socket) {
++          if (!error && !stopped_.load()) {
++            auto connection = std::make_shared<TlsConnection>(
++                io_, tls_context_, host_, port_);
++            {
++              std::lock_guard<std::mutex> lock(connections_mutex_);
++              connections_.erase(
++                  std::remove_if(connections_.begin(), connections_.end(),
++                                 [](const std::weak_ptr<TlsConnection>& item) {
++                                   return item.expired();
++                                 }),
++                  connections_.end());
++              connections_.push_back(connection);
++            }
++            connection->Start(std::move(socket));
++          }
++          if (!stopped_.load()) DoAccept();
++        });
++  }
++
++  std::string host_;
++  uint16_t port_ = 0;
++  asio::io_context io_;
++  asio::ssl::context tls_context_;
++  tcp::acceptor acceptor_;
++  std::thread thread_;
++  std::mutex connections_mutex_;
++  std::vector<std::weak_ptr<TlsConnection>> connections_;
++  uint16_t local_port_ = 0;
++  std::atomic<bool> started_{false};
++  std::atomic<bool> stopped_{false};
++};
++
++TurnTlsProxy::TurnTlsProxy(std::string host, uint16_t port)
++    : impl_(std::make_unique<Impl>(std::move(host), port)) {}
++
++TurnTlsProxy::~TurnTlsProxy() = default;
++
++bool TurnTlsProxy::Start() { return impl_ && impl_->Start(); }
++
++void TurnTlsProxy::Stop() {
++  if (impl_) impl_->Stop();
++}
++
++uint16_t TurnTlsProxy::local_port() const {
++  return impl_ ? impl_->local_port() : 0;
++}
++
++}  // namespace minirtc
+diff --git a/src/ice/turn_tls_proxy.h b/src/ice/turn_tls_proxy.h
+new file mode 100644
+index 0000000..a3ae846
+--- /dev/null
++++ b/src/ice/turn_tls_proxy.h
+@@ -0,0 +1,40 @@
++/*
++ * TURN/TLS loopback bridge.
++ *
++ * libnice implements TURN over UDP and plain TCP only. When signaling offers a
++ * "turns:" URL, MiniRTC listens on loopback and relays the byte stream to the
++ * TURN server through a verified TLS connection. libnice then uses an ordinary
++ * TURN/TCP relay against 127.0.0.1, so the TLS endpoint behaves like any other
++ * relay without changing libnice's transport ABI.
++ */
++
++#ifndef _TURN_TLS_PROXY_H_
++#define _TURN_TLS_PROXY_H_
++
++#include <cstdint>
++#include <memory>
++#include <string>
++
++namespace minirtc {
++
++class TurnTlsProxy {
++ public:
++  TurnTlsProxy(std::string host, uint16_t port);
++  ~TurnTlsProxy();
++
++  TurnTlsProxy(const TurnTlsProxy&) = delete;
++  TurnTlsProxy& operator=(const TurnTlsProxy&) = delete;
++
++  bool Start();
++  void Stop();
++
++  uint16_t local_port() const;
++
++ private:
++  class Impl;
++  std::unique_ptr<Impl> impl_;
++};
++
++}  // namespace minirtc
++
++#endif
+diff --git a/src/pc/peer_connection.cpp b/src/pc/peer_connection.cpp
+index 0f74fd5..5d7340c 100644
+--- a/src/pc/peer_connection.cpp
++++ b/src/pc/peer_connection.cpp
+@@ -524,6 +524,16 @@ int PeerConnection::Login() {
+ #endif
+   message["session_resume_version"] = 1;
+   message["ice_config_version"] = 1;
++  // Advertise the connectivity extensions this build understands so the
++  // signaling server and future clients can avoid offering unsupported
++  // transports. Older servers ignore unknown fields.
++  message["capability_version"] = 1;
++  message["client_capabilities"] = json{
++      {"relay_upgrade", 2},   // periodic direct re-check windows
++      {"turn_tls", 1},        // turns: URLs through the loopback bridge
++      {"udp_punch", 2},       // bounded pool-wide punching
++      {"ice_restart", 1},     // network-change re-punch
++      {"ice_config", 1}};     // per-connection signed ICE snapshot
+   legacy_turn_config_.reset();
+   per_connection_ice_config_ = false;
+ 
+diff --git a/src/ws/ws_client.h b/src/ws/ws_client.h
+index bbc2970..6300733 100644
+--- a/src/ws/ws_client.h
++++ b/src/ws/ws_client.h
+@@ -101,7 +101,8 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
+ 
+   void OnMessage(websocketpp::connection_hdl hdl, client::message_ptr msg);
+ 
+- private:
++ public:
++  // Shared TLS trust helpers for transports that use OpenSSL directly.
+   static void LoadTlsSystemRootCertificates(SSL_CTX* ssl_ctx);
+ 
+   static bool VerifyTlsWithSystemTrust(X509_STORE_CTX* store_ctx,
+@@ -109,6 +110,7 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
+ 
+   static bool LogTlsVerificationError(X509_STORE_CTX* store_ctx);
+ 
++ private:
+   using Clock = std::chrono::steady_clock;
+   struct Callback {
+     uint64_t generation;
+diff --git a/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch b/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch
+new file mode 100644
+index 0000000..0d2077d
+--- /dev/null
++++ b/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch
+@@ -0,0 +1,197 @@
++diff --git a/agent/agent-priv.h b/agent/agent-priv.h
++index 46a7155..6e71dab 100644
++--- a/agent/agent-priv.h
+++++ b/agent/agent-priv.h
++@@ -160,6 +160,7 @@ struct _NiceAgent
++   NiceNominationMode nomination_mode; /* property: Nomination mode */
++   guint64 punch_next_id; /* handles never reused across stream restart */
++   guint relay_upgrade_timeout; /* negotiated MiniRTC extension, milliseconds */
+++  guint relay_upgrade_interval; /* pause before reopening the window, milliseconds */
++   gboolean support_renomination;  /* property: support RENOMINATION STUN attribute */
++   guint idle_timeout;             /* property: conncheck timeout before stop */
++ 
++diff --git a/agent/agent.c b/agent/agent.c
++index 853ba73..d7dd162 100644
++--- a/agent/agent.c
+++++ b/agent/agent.c
++@@ -133,6 +133,7 @@ enum
++   PROP_ICE_TRICKLE,
++   PROP_SUPPORT_RENOMINATION,
++   PROP_RELAY_UPGRADE_TIMEOUT,
+++  PROP_RELAY_UPGRADE_INTERVAL,
++   PROP_IDLE_TIMEOUT,
++   PROP_CONSENT_FRESHNESS,
++   PROP_CLOSE_FORCED,
++@@ -553,6 +554,14 @@ nice_agent_class_init (NiceAgentClass *klass)
++           "Background direct-check window after selecting a relay, in ms",
++           0, 60000, 0, G_PARAM_READWRITE));
++ 
+++  /* MiniRTC extension. Zero keeps a single window. A non-zero value reopens
+++   * the same negotiated window after this pause, doubling it on every idle
+++   * round up to four times the configured value. */
+++  g_object_class_install_property (gobject_class, PROP_RELAY_UPGRADE_INTERVAL,
+++      g_param_spec_uint ("relay-upgrade-interval", "Relay upgrade interval",
+++          "Pause before reopening the direct-check window, in ms",
+++          0, 300000, 0, G_PARAM_READWRITE));
+++
++   /**
++    * NiceAgent:idle-timeout
++    *
++@@ -1537,6 +1546,10 @@ nice_agent_get_property (
++       g_value_set_uint (value, agent->relay_upgrade_timeout);
++       break;
++ 
+++    case PROP_RELAY_UPGRADE_INTERVAL:
+++      g_value_set_uint (value, agent->relay_upgrade_interval);
+++      break;
+++
++     case PROP_SUPPORT_RENOMINATION:
++       g_value_set_boolean (value, agent->support_renomination);
++       break;
++@@ -1801,6 +1814,10 @@ nice_agent_set_property (
++       agent->relay_upgrade_timeout = g_value_get_uint (value);
++       break;
++ 
+++    case PROP_RELAY_UPGRADE_INTERVAL:
+++      agent->relay_upgrade_interval = g_value_get_uint (value);
+++      break;
+++
++     case PROP_SUPPORT_RENOMINATION:
++       agent->support_renomination = g_value_get_boolean (value);
++       break;
++diff --git a/agent/component.c b/agent/component.c
++index 3d66122..60d43dd 100644
++--- a/agent/component.c
+++++ b/agent/component.c
++@@ -527,6 +527,8 @@ nice_component_restart (NiceComponent *cmp, NiceAgent *agent)
++   cmp->selected_pair.priority = 0;
++   cmp->relay_upgrade_deadline = 0;
++   cmp->relay_upgrade_next_retry = 0;
+++  cmp->relay_upgrade_next_window = 0;
+++  cmp->relay_upgrade_round = 0;
++   cmp->ready_wait_started = 0;
++   cmp->ready_status_last_log = 0;
++   cmp->ready_status = 0;
++diff --git a/agent/component.h b/agent/component.h
++index 3d008f8..be7cbdd 100644
++--- a/agent/component.h
+++++ b/agent/component.h
++@@ -176,6 +176,8 @@ struct _NiceComponent {
++   GSList *punch_endpoints; /* owned registry, sockets owned by sources */
++   gint64 relay_upgrade_deadline; /* zero until first relay selection */
++   gint64 relay_upgrade_next_retry;
+++  gint64 relay_upgrade_next_window; /* zero unless a periodic window is scheduled */
+++  guint relay_upgrade_round;        /* completed periodic cooldown rounds */
++   gint64 ready_wait_started;
++   gint64 ready_status_last_log;
++   guint ready_status; /* zero until the first readiness evaluation */
++diff --git a/agent/conncheck.c b/agent/conncheck.c
++index 7ee97d5..effc104 100644
++--- a/agent/conncheck.c
+++++ b/agent/conncheck.c
++@@ -805,6 +805,65 @@ priv_relay_upgrade_active (NiceAgent *agent, NiceComponent *component)
++       component->relay_upgrade_deadline > g_get_monotonic_time ();
++ }
++ 
+++static void
+++priv_relay_upgrade_arm (NiceAgent *agent, NiceComponent *component, gint64 now)
+++{
+++  component->relay_upgrade_deadline =
+++      now + (gint64) agent->relay_upgrade_timeout * 1000;
+++  component->relay_upgrade_next_retry = now;
+++  component->relay_upgrade_next_window = 0;
+++}
+++
+++static void
+++priv_relay_upgrade_close_window (NiceAgent *agent, NiceComponent *component,
+++    gint64 now)
+++{
+++  guint64 pause;
+++
+++  component->relay_upgrade_deadline = 0;
+++  if (!agent->relay_upgrade_interval) {
+++    component->relay_upgrade_next_window = 0;
+++    return;
+++  }
+++  /* Recheck less often while the direct path keeps failing, but never give
+++   * up for the lifetime of this ICE generation. */
+++  pause = (guint64) agent->relay_upgrade_interval <<
+++      MIN (component->relay_upgrade_round, 2);
+++  if (pause > 4 * (guint64) agent->relay_upgrade_interval)
+++    pause = 4 * (guint64) agent->relay_upgrade_interval;
+++  component->relay_upgrade_next_window = now + (gint64) pause * 1000;
+++  if (component->relay_upgrade_round < 2)
+++    ++component->relay_upgrade_round;
+++}
+++
+++/* Called from the keepalive timer, which stays scheduled while a pair is
+++ * selected. Reopening a window restarts the slower conncheck timer. */
+++static gboolean
+++priv_relay_upgrade_resume_windows (NiceAgent *agent, gint64 now)
+++{
+++  GSList *i, *j;
+++  gboolean resumed = FALSE;
+++
+++  if (!agent->relay_upgrade_interval || agent->force_relay)
+++    return FALSE;
+++  for (i = agent->streams; i; i = i->next) {
+++    NiceStream *stream = i->data;
+++    for (j = stream->components; j; j = j->next) {
+++      NiceComponent *component = j->data;
+++      if (!priv_selected_pair_is_relay (component) ||
+++          component->relay_upgrade_deadline != 0 ||
+++          component->relay_upgrade_next_window == 0 ||
+++          now < component->relay_upgrade_next_window)
+++        continue;
+++      priv_relay_upgrade_arm (agent, component, now);
+++      resumed = TRUE;
+++      nice_debug ("Agent %p : relay upgrade: reopen direct-check window",
+++          agent);
+++    }
+++  }
+++  return resumed;
+++}
+++
++ static gboolean
++ priv_is_direct_upgrade (NiceComponent *component, CandidateCheckPair *pair)
++ {
++@@ -862,6 +921,17 @@ priv_conn_check_tick_relay_upgrade (NiceAgent *agent, NiceStream *stream)
++     gboolean nominate_pending = FALSE;
++     gboolean retry;
++     if (!priv_relay_upgrade_active (agent, component)) {
+++      if (!agent->force_relay && agent->relay_upgrade_timeout > 0 &&
+++          priv_selected_pair_is_relay (component)) {
+++        /* The active window just expired. Schedule the next periodic one;
+++         * the keepalive timer reopens it after the cooldown. */
+++        if (component->relay_upgrade_deadline != 0)
+++          priv_relay_upgrade_close_window (agent, component, now);
+++      } else {
+++        component->relay_upgrade_deadline = 0;
+++        component->relay_upgrade_next_window = 0;
+++        component->relay_upgrade_round = 0;
+++      }
++       nice_punch_stop_unlocked (agent, component, 0, TRUE);
++       continue;
++     }
++@@ -1521,6 +1591,9 @@ static gboolean priv_conn_keepalive_tick_unlocked (NiceAgent *agent)
++   guint64 next_timer_tick;
++ 
++   now = g_get_monotonic_time ();
+++  if (priv_relay_upgrade_resume_windows (agent, now) &&
+++      agent->conncheck_timer_source == NULL)
+++    priv_schedule_next (agent);
++   if (agent->consent_freshness) {
++     min_next_tick = now + 1000 * NICE_AGENT_TIMER_MIN_CONSENT_INTERVAL;
++   } else {
++@@ -2215,9 +2288,8 @@ conn_check_update_selected_pair (NiceAgent *agent, NiceComponent *component,
++     if (agent->relay_upgrade_timeout && !agent->force_relay &&
++         priv_selected_pair_is_relay (component) &&
++         component->relay_upgrade_deadline == 0) {
++-      component->relay_upgrade_deadline = g_get_monotonic_time () +
++-          (gint64) agent->relay_upgrade_timeout * 1000;
++-      component->relay_upgrade_next_retry = g_get_monotonic_time ();
+++      component->relay_upgrade_round = 0;
+++      priv_relay_upgrade_arm (agent, component, g_get_monotonic_time ());
++     }
++ 
++     priv_conn_keepalive_tick_unlocked (agent);
+diff --git a/thirdparty/libnice/xmake.lua b/thirdparty/libnice/xmake.lua
+index a1106e8..0a604d9 100644
+--- a/thirdparty/libnice/xmake.lua
++++ b/thirdparty/libnice/xmake.lua
+@@ -25,6 +25,9 @@ package("libnice")
+             "d1db779e29c029209720905a21f1c397b1cd14455fa1f846a9eea416773d1b18")
+         add_configs("desktop_wired_preference", {description = "Prefer Ethernet for direct ICE candidates", default = true, type = "boolean", readonly = true})
+     end
++    add_patches("0.1.24", path.join(os.scriptdir(), "patches", "relay_upgrade_periodic_0.1.24.patch"),
++        "1a30c7ae916b75a7fd428640e41098e11503c7717f665824e56882b532412937")
++    add_configs("relay_upgrade_periodic", {description = "Repeat direct-check windows for the lifetime of a relay session", default = true, type = "boolean", readonly = true})
+     if is_plat("macosx") then
+         add_frameworks("SystemConfiguration", "CoreFoundation")
+     end

@@ -63,6 +63,9 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Apply MiniRTC patches
+        run: python3 scripts/apply_minirtc_patches.py
+
       - name: Set up Java
         uses: actions/setup-java@v5
         with:

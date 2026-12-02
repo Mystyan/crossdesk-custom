@@ -45,6 +45,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
+      - name: Apply MiniRTC patches
+        run: python3 scripts/apply_minirtc_patches.py
       - uses: actions/setup-node@v6
         with:
           node-version: 22

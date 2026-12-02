@@ -115,6 +115,9 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Apply MiniRTC patches
+        run: python3 scripts/apply_minirtc_patches.py
+
       - name: Select corresponding source tag
         shell: bash
         run: |

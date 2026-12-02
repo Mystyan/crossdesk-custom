@@ -180,6 +180,9 @@ jobs:
       - name: Initialize submodules
         run: git submodule update --init --recursive
 
+      - name: Apply MiniRTC patches
+        run: python3 scripts/apply_minirtc_patches.py
+
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
         with:
@@ -318,6 +321,9 @@ jobs:
 
       - name: Initialize submodules
         run: git submodule update --init --recursive
+
+      - name: Apply MiniRTC patches
+        run: python scripts/apply_minirtc_patches.py
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
