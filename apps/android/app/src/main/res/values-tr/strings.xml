@@ -429,4 +429,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Seçmek için dokunun, iki parmakla boyutlandırın, düzenlemek için tekrar dokunun"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Boyutu değiştir"</string>
     <string name="text_755651185711f539" formatted="false">"Yerel dokunma"</string>
+    <string name="text_780da4f960961e14" formatted="false">"Video kodlaması"</string>
+    <string name="text_92e5890a1390f388" formatted="false">"AV1"</string>
+    <string name="text_4c9273efeb401eb6" formatted="false">"Otomatik (en yüksek)"</string>
 </resources>

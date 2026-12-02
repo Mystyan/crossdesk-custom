@@ -429,4 +429,7 @@
     <string name="text_ad676972388dd903" formatted="false">"タップで選択、ピンチでサイズ変更、もう一度タップで編集"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"サイズを変更"</string>
     <string name="text_755651185711f539" formatted="false">"ネイティブタッチ"</string>
+    <string name="text_780da4f960961e14" formatted="false">"ビデオコーデック"</string>
+    <string name="text_92e5890a1390f388" formatted="false">"AV1"</string>
+    <string name="text_4c9273efeb401eb6" formatted="false">"自動（最高）"</string>
 </resources>

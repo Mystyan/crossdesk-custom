@@ -100,6 +100,7 @@ struct RTCState {
   int signal_port = 0;
   MiniRtcVideoDegradationPreference video_adaptation_policy =
       MiniRtcVideoDegradationPreference::MaintainResolution;
+  int video_codec_mode = 0;
   bool identity_ready = false;
   std::deque<PresenceRequest> presence_requests;
   bool identity_recovery_attempted = false;
@@ -766,6 +767,13 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   });
 }
 
+- (void)setVideoCodecMode:(NSInteger)mode {
+  dispatch_async(_rtcQueue, ^{
+    self->_state->video_codec_mode =
+        mode >= 0 && mode <= 3 ? static_cast<int>(mode) : 0;
+  });
+}
+
 - (void)invalidatePresence {
   _presenceGeneration.fetch_add(1);
 }
@@ -1355,7 +1363,12 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   _state->controller_login = "C-" + _state->identity_base;
   MiniRtcParams params = MakeParams(*_state, _state->controller_login,
                              &_state->controller_context);
-  _state->controller_peer = MiniRtcCreatePeer(&params);
+  const int mode = _state->video_codec_mode;
+  const MiniRtcVideoCodec codec = mode == 1 ? MiniRtcVideoCodec::H264
+                                  : mode == 2 ? MiniRtcVideoCodec::H265
+                                              : MiniRtcVideoCodec::AV1;
+  _state->controller_peer = MiniRtcCreatePeerWithVideoCodecMode(
+      &params, nullptr, codec, mode != 0);
   if (!_state->controller_peer) {
     _activeControllerGeneration.store(0);
     [self handleConnectionState:CrossDeskConnectionStateFailed

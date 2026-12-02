@@ -429,4 +429,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Коснитесь для выбора, измените размер двумя пальцами, коснитесь ещё раз для редактирования"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Изменить размер"</string>
     <string name="text_755651185711f539" formatted="false">"Сенсорный ввод"</string>
+    <string name="text_780da4f960961e14" formatted="false">"Видеокодек"</string>
+    <string name="text_92e5890a1390f388" formatted="false">"AV1"</string>
+    <string name="text_4c9273efeb401eb6" formatted="false">"Авто (наивысший)"</string>
 </resources>

@@ -1,16 +1,60 @@
+diff --git a/src/api/minirtc.h b/src/api/minirtc.h
+index 475d8fd..fe29762 100644
+--- a/src/api/minirtc.h
++++ b/src/api/minirtc.h
+@@ -722,6 +722,20 @@ MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithLogDirectory(
+ MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodec(
+     const MiniRtcParams* params, const char* log_directory, MiniRtcVideoCodec codec);
+ 
++/**
++ * @brief Create with an explicit video preference and selection mode.
++ * @param codec Highest codec this peer advertises (H.264, H.265 or AV1).
++ * @param force When true, the local peer asks the remote side to use exactly
++ *        this codec. The request is honoured only when the remote advertises
++ *        it; otherwise negotiation falls back to the highest common codec.
++ *
++ * Without @p force the local peer advertises every supported codec and both
++ * sides pick the highest common payload (AV1 > H.265 > H.264).
++ */
++MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodecMode(
++    const MiniRtcParams* params, const char* log_directory,
++    MiniRtcVideoCodec codec, bool force);
++
+ /**
+  * @brief Read configuration and start asynchronous signaling/login.
+  * @return -1 for an invalid peer; otherwise 0 in the current wrapper, which
 diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
-index e2c71db..4ecbda7 100644
+index e2c71db..3d74592 100644
 --- a/src/ice/ice_agent.cpp
 +++ b/src/ice/ice_agent.cpp
-@@ -6,6 +6,7 @@
+@@ -6,7 +6,9 @@
  #include <cassert>
  #include <charconv>
  #include <cstdlib>
 +#include <cstring>
  #include <optional>
++#include <set>
  #include <string_view>
  #include <utility>
-@@ -788,9 +789,43 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
+ #include <vector>
+@@ -445,6 +447,8 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+                host_udp_ports->last);
+     }
+ 
++    StartNetworkMonitor();
++
+     if (has_video_stream_) {
+       nice_agent_set_stream_name(agent, stream_id_, "video");
+     }
+@@ -534,6 +538,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+ gboolean IceAgent::CloseNiceAgentStatic(gpointer data) {
+   auto* self = static_cast<IceAgent*>(data);
+   NiceAgent* agent = self->agent_.load();
++  self->StopNetworkMonitor();
+   self->StopPunch();
+   self->dtls_timer_.Stop();
+ 
+@@ -788,9 +793,43 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
        upgrade && SupportsP2pEnhancement(remote_sdp) &&
        g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
                                     "stun-servers"));
@@ -55,7 +99,7 @@ index e2c71db..4ecbda7 100644
    }
    // Hash the ordered ICE generation so both peers can correlate diagnostics.
    const auto generation =
-@@ -810,11 +845,12 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
+@@ -810,11 +849,12 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
        punch_remote_supported_ && SupportsUdpPunchRetry(remote_sdp);
    LOG_DEBUG(
        "ICE punch session={:016x} event=negotiated sdp_role={} "
@@ -73,18 +117,677 @@ index e2c71db..4ecbda7 100644
        punch_remote_supported_.load(), punch_retry_supported_.load());
    int ret = nice_agent_parse_remote_sdp(agent_, fingerprints->sdp.c_str());
    if (ret >= 0) {
+@@ -1083,6 +1123,110 @@ ICE_STATE IceAgent::GetIceState() {
+   return state_;
+ }
+ 
++void IceAgent::PostToIceThread(std::function<void()> task) {
++  GMainContext* context = gcontext_.load();
++  if (!context || destroyed_ || !task) return;
++  auto* holder = new std::function<void()>(std::move(task));
++  GSource* source = g_idle_source_new();
++  g_source_set_priority(source, G_PRIORITY_DEFAULT);
++  g_source_set_callback(
++      source,
++      [](gpointer data) -> gboolean {
++        (*static_cast<std::function<void()>*>(data))();
++        return G_SOURCE_REMOVE;
++      },
++      holder,
++      [](gpointer data) {
++        delete static_cast<std::function<void()>*>(data);
++      });
++  g_source_attach(source, context);
++  g_source_unref(source);
++}
++
++void IceAgent::ScheduleOnIceThread(std::function<void()> task, int delay_ms) {
++  GMainContext* context = gcontext_.load();
++  if (!context || destroyed_ || !task || delay_ms < 0) return;
++  auto* holder = new std::function<void()>(std::move(task));
++  GSource* source = g_timeout_source_new(static_cast<guint>(delay_ms));
++  g_source_set_priority(source, G_PRIORITY_DEFAULT);
++  g_source_set_callback(
++      source,
++      [](gpointer data) -> gboolean {
++        (*static_cast<std::function<void()>*>(data))();
++        return G_SOURCE_REMOVE;
++      },
++      holder,
++      [](gpointer data) {
++        delete static_cast<std::function<void()>*>(data);
++      });
++  g_source_attach(source, context);
++  g_source_unref(source);
++}
++
++void IceAgent::StartNetworkMonitor() {
++  if (direct_policy_.enabled() || network_monitor_source_) return;
++  GMainContext* context = gcontext_.load();
++  if (!context) return;
++  network_addresses_.clear();
++  GList* addresses = nice_interfaces_get_local_ips(FALSE);
++  for (GList* item = addresses; item; item = item->next)
++    if (item->data) network_addresses_.insert(static_cast<const char*>(item->data));
++  g_list_free_full(addresses, g_free);
++  network_monitor_source_ = g_timeout_source_new(1500);
++  g_source_set_callback(network_monitor_source_, NetworkMonitorTickStatic, this,
++                        nullptr);
++  g_source_attach(network_monitor_source_, context);
++}
++
++void IceAgent::StopNetworkMonitor() {
++  if (!network_monitor_source_) return;
++  g_source_destroy(network_monitor_source_);
++  g_source_unref(network_monitor_source_);
++  network_monitor_source_ = nullptr;
++  network_addresses_.clear();
++}
++
++gboolean IceAgent::NetworkMonitorTickStatic(gpointer data) {
++  auto* self = static_cast<IceAgent*>(data);
++  if (!self->destroyed_ && !self->send_disabled_) self->CheckNetworkChange();
++  return G_SOURCE_CONTINUE;
++}
++
++void IceAgent::CheckNetworkChange() {
++  NiceAgent* agent = agent_.load();
++  if (!agent || !stream_id_ || !nice_inited_.load()) return;
++  std::set<std::string> current;
++  GList* addresses = nice_interfaces_get_local_ips(FALSE);
++  for (GList* item = addresses; item; item = item->next)
++    if (item->data) current.insert(static_cast<const char*>(item->data));
++  g_list_free_full(addresses, g_free);
++  if (current == network_addresses_) return;
++
++  std::vector<NiceAddress> additions;
++  for (const auto& ip : current) {
++    if (network_addresses_.count(ip)) continue;
++    NiceAddress address{};
++    if (!nice_address_set_from_string(&address, ip.c_str())) continue;
++    // Link-local IPv6 lacks a usable scope after a network switch.
++    if (nice_address_ip_version(&address) == 6 &&
++        nice_address_is_linklocal(&address))
++      continue;
++    additions.push_back(address);
++  }
++  LOG_INFO("ICE local network change: {} address(es), {} new",
++           current.size(), additions.size());
++  for (auto& address : additions) {
++    if (!nice_agent_add_local_address(agent, &address))
++      LOG_DEBUG("ICE could not add refreshed local address");
++  }
++  network_addresses_ = std::move(current);
++  if (!additions.empty()) {
++    // Keep existing candidates and trickle the new interface to the peer.
++    // Renomination then migrates the selected pair without a new session.
++    nice_agent_gather_candidates(agent, stream_id_);
++  }
++}
++
+ int IceAgent::Send(const char* data, size_t size) {
+   if (!data || size == 0 || size > static_cast<size_t>(G_MAXUINT) ||
+       send_disabled_) {
 diff --git a/src/ice/ice_agent.h b/src/ice/ice_agent.h
-index b9a6c8e..d926858 100644
+index b9a6c8e..a684266 100644
 --- a/src/ice/ice_agent.h
 +++ b/src/ice/ice_agent.h
-@@ -17,6 +17,7 @@
+@@ -17,8 +17,10 @@
  #include <cstring>
  #include <functional>
  #include <iostream>
 +#include <memory>
  #include <mutex>
  #include <queue>
++#include <set>
  #include <thread>
+ #include <vector>
+ 
+@@ -103,6 +105,13 @@ class IceAgent {
+   int GatherCandidates();
+   ICE_STATE GetIceState();
+ 
++  // Run a task on the libnice main context. Safe to call from worker threads;
++  // the task is dropped when the agent is already gone.
++  void PostToIceThread(std::function<void()> task);
++  void ScheduleOnIceThread(std::function<void()> task, int delay_ms);
++  void StartNetworkMonitor();
++  void StopNetworkMonitor();
++
+   int Send(const char* data, size_t size);
+ 
+   int StartDtls(bool is_client);
+@@ -175,6 +184,10 @@ class IceAgent {
+   static void OnIceCheckStatusStatic(NiceAgent*, guint stream_id,
+                                      guint component_id, const gchar* status,
+                                      gpointer data);
++  static gboolean NetworkMonitorTickStatic(gpointer data);
++  void CheckNetworkChange();
++  GSource* network_monitor_source_ = nullptr;
++  std::set<std::string> network_addresses_;
+   static void OnStunMappingStatic(NiceAgent* agent, NiceCandidate* sample,
+                                   const gchar* server_ip, guint server_port,
+                                   guint sequence, gpointer data);
+diff --git a/src/ice/nat_port_mapper.cpp b/src/ice/nat_port_mapper.cpp
+new file mode 100644
+index 0000000..e3b57f0
+--- /dev/null
++++ b/src/ice/nat_port_mapper.cpp
+@@ -0,0 +1,451 @@
++/*
++ * Copyright (c) 2026 by DI JUNKUN, All Rights Reserved.
++ */
++
++#include "nat_port_mapper.h"
++
++#include <algorithm>
++#include <array>
++#include <chrono>
++#include <cstdio>
++#include <cstring>
++#include <random>
++#include <utility>
++#include <vector>
++
++#include "log.h"
++
++#ifdef _WIN32
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#include <iphlpapi.h>
++#else
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <sys/time.h>
++#include <unistd.h>
++#endif
++
++namespace minirtc {
++namespace {
++
++constexpr uint16_t kGatewayMappingPort = 5351;
++constexpr uint32_t kRequestedLifetimeSeconds = 3600;
++constexpr int kResponseTimeoutMs = 250;
++
++#ifdef _WIN32
++using SocketHandle = SOCKET;
++using SocketLength = int;
++constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
++bool EnsureSockets() {
++  static const bool ready = [] {
++    WSADATA data{};
++    return WSAStartup(MAKEWORD(2, 2), &data) == 0;
++  }();
++  return ready;
++}
++void CloseSocket(SocketHandle socket) {
++  if (socket != kInvalidSocket) closesocket(socket);
++}
++void SetReceiveTimeout(SocketHandle socket, int milliseconds) {
++  DWORD timeout = static_cast<DWORD>(milliseconds);
++  setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO,
++             reinterpret_cast<const char*>(&timeout), sizeof(timeout));
++}
++#else
++using SocketHandle = int;
++using SocketLength = socklen_t;
++constexpr SocketHandle kInvalidSocket = -1;
++bool EnsureSockets() { return true; }
++void CloseSocket(SocketHandle socket) {
++  if (socket != kInvalidSocket) close(socket);
++}
++void SetReceiveTimeout(SocketHandle socket, int milliseconds) {
++  timeval timeout{};
++  timeout.tv_sec = milliseconds / 1000;
++  timeout.tv_usec = (milliseconds % 1000) * 1000;
++  setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
++}
++#endif
++
++void Write16(uint8_t* output, uint16_t value) {
++  output[0] = static_cast<uint8_t>(value >> 8);
++  output[1] = static_cast<uint8_t>(value);
++}
++
++void Write32(uint8_t* output, uint32_t value) {
++  output[0] = static_cast<uint8_t>(value >> 24);
++  output[1] = static_cast<uint8_t>(value >> 16);
++  output[2] = static_cast<uint8_t>(value >> 8);
++  output[3] = static_cast<uint8_t>(value);
++}
++
++uint16_t Read16(const uint8_t* input) {
++  return static_cast<uint16_t>((static_cast<uint16_t>(input[0]) << 8) |
++                               input[1]);
++}
++
++uint32_t Read32(const uint8_t* input) {
++  return (static_cast<uint32_t>(input[0]) << 24) |
++         (static_cast<uint32_t>(input[1]) << 16) |
++         (static_cast<uint32_t>(input[2]) << 8) | input[3];
++}
++
++bool DiscoverDefaultGateway(std::string& gateway) {
++#if defined(_WIN32)
++  MIB_IPFORWARDROW route{};
++  if (GetBestRoute(0, 0, &route) != NO_ERROR) return false;
++  in_addr address{};
++  address.S_un.S_addr = route.dwForwardNextHop;
++  char text[INET_ADDRSTRLEN]{};
++  if (!inet_ntop(AF_INET, &address, text, sizeof(text))) return false;
++  gateway = text;
++  return true;
++#elif defined(__APPLE__)
++  FILE* pipe = popen("route -n get default 2>/dev/null", "r");
++  if (!pipe) return false;
++  char line[256]{};
++  bool found = false;
++  while (fgets(line, sizeof(line), pipe)) {
++    char value[64]{};
++    if (std::sscanf(line, " gateway: %63s", value) == 1) {
++      gateway = value;
++      found = true;
++      break;
++    }
++  }
++  pclose(pipe);
++  return found;
++#elif defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__)
++  FILE* file = fopen("/proc/net/route", "r");
++  if (!file) return false;
++  char line[256]{};
++  // Skip the header row.
++  if (!fgets(line, sizeof(line), file)) {
++    fclose(file);
++    return false;
++  }
++  bool found = false;
++  while (fgets(line, sizeof(line), file)) {
++    char interface[32]{};
++    unsigned long destination = 0, route_gateway = 0;
++    if (std::sscanf(line, "%31s %lx %lx", interface, &destination,
++                    &route_gateway) != 3 ||
++        destination != 0 || route_gateway == 0)
++      continue;
++    in_addr address{};
++    address.s_addr = static_cast<in_addr_t>(route_gateway);
++    char text[INET_ADDRSTRLEN]{};
++    if (!inet_ntop(AF_INET, &address, text, sizeof(text))) continue;
++    gateway = text;
++    found = true;
++    break;
++  }
++  fclose(file);
++  return found;
++#else
++  (void)gateway;
++  return false;
++#endif
++}
++
++bool Exchange(SocketHandle socket, const sockaddr_in& gateway,
++              const uint8_t* request, size_t size,
++              std::vector<uint8_t>& response) {
++  const auto sent = sendto(socket, reinterpret_cast<const char*>(request),
++                           static_cast<int>(size), 0,
++                           reinterpret_cast<const sockaddr*>(&gateway),
++                           sizeof(gateway));
++  if (sent != static_cast<int>(size)) return false;
++  sockaddr_in source{};
++  SocketLength source_size = sizeof(source);
++  const auto received =
++      recvfrom(socket, reinterpret_cast<char*>(response.data()),
++               static_cast<int>(response.size()), 0,
++               reinterpret_cast<sockaddr*>(&source), &source_size);
++  if (received <= 0) return false;
++  if (source.sin_addr.s_addr != gateway.sin_addr.s_addr ||
++      source.sin_port != gateway.sin_port)
++    return false;
++  response.resize(static_cast<size_t>(received));
++  return true;
++}
++
++bool Ipv4ForSocket(const std::string& ip, in_addr& address) {
++  return inet_pton(AF_INET, ip.c_str(), &address) == 1;
++}
++
++bool NatPmpPublicAddress(SocketHandle socket, const sockaddr_in& gateway,
++                         std::string& public_ip) {
++  const uint8_t request[2] = {0, 0};
++  std::vector<uint8_t> response(64);
++  if (!Exchange(socket, gateway, request, sizeof(request), response) ||
++      response.size() < 12 || response[0] != 0 || response[1] != 128 ||
++      Read16(response.data() + 2) != 0)
++    return false;
++  in_addr address{};
++  std::memcpy(&address, response.data() + 8, sizeof(address));
++  char text[INET_ADDRSTRLEN]{};
++  if (!inet_ntop(AF_INET, &address, text, sizeof(text))) return false;
++  public_ip = text;
++  return public_ip != "0.0.0.0";
++}
++
++std::optional<MappedPortEndpoint> NatPmpMap(SocketHandle socket,
++                                            const sockaddr_in& gateway,
++                                            uint16_t local_port,
++                                            uint16_t suggested_port,
++                                            uint32_t lifetime,
++                                            const std::string& public_ip,
++                                            uint32_t* granted_lifetime) {
++  uint8_t request[12]{};
++  request[0] = 0;  // NAT-PMP version 0
++  request[1] = 1;  // UDP mapping
++  Write16(request + 4, local_port);
++  Write16(request + 6, suggested_port);
++  Write32(request + 8, lifetime);
++  std::vector<uint8_t> response(64);
++  if (!Exchange(socket, gateway, request, sizeof(request), response) ||
++      response.size() < 16 || response[0] != 0 || response[1] != 129 ||
++      Read16(response.data() + 2) != 0)
++    return std::nullopt;
++  const uint16_t mapped_port = Read16(response.data() + 10);
++  if (!mapped_port || public_ip.empty()) return std::nullopt;
++  if (granted_lifetime) *granted_lifetime = Read32(response.data() + 12);
++  return MappedPortEndpoint{public_ip, mapped_port};
++}
++
++void FillIpv4Mapped(uint8_t* output, const std::string& ip) {
++  std::memset(output, 0, 16);
++  output[10] = 0xff;
++  output[11] = 0xff;
++  in_addr address{};
++  if (Ipv4ForSocket(ip, address)) std::memcpy(output + 12, &address, 4);
++}
++
++std::string Ipv4From16(const uint8_t* input) {
++  in_addr address{};
++  std::memcpy(&address, input, 4);
++  char text[INET_ADDRSTRLEN]{};
++  if (!inet_ntop(AF_INET, &address, text, sizeof(text))) return {};
++  return text;
++}
++
++std::string ExternalIpFromPcp(const uint8_t* input,
++                              const std::string& fallback) {
++  static const uint8_t zero[16]{};
++  if (std::memcmp(input, zero, 16) == 0) return fallback;
++  static const uint8_t mapped_prefix[12] = {0, 0, 0, 0, 0, 0,
++                                            0, 0, 0, 0, 0xff, 0xff};
++  if (std::memcmp(input, mapped_prefix, sizeof(mapped_prefix)) == 0)
++    return Ipv4From16(input + 12);
++  char text[INET6_ADDRSTRLEN]{};
++  if (!inet_ntop(AF_INET6, input, text, sizeof(text))) return {};
++  return text;
++}
++
++std::optional<MappedPortEndpoint> PcpMap(
++    SocketHandle socket, const sockaddr_in& gateway,
++    const std::string& local_ip, uint16_t local_port, uint16_t suggested_port,
++    uint32_t lifetime, const std::array<uint8_t, 12>& nonce,
++    const std::string& public_ip, uint32_t* granted_lifetime) {
++  std::array<uint8_t, 60> request{};
++  request[0] = 2;  // PCP version 2
++  request[1] = 1;  // R=0, MAP opcode
++  Write32(request.data() + 4, lifetime);
++  FillIpv4Mapped(request.data() + 8, local_ip);
++  std::memcpy(request.data() + 24, nonce.data(), nonce.size());
++  request[36] = 17;  // UDP
++  Write16(request.data() + 40, local_port);
++  Write16(request.data() + 42, suggested_port);
++  std::vector<uint8_t> response(128);
++  if (!Exchange(socket, gateway, request.data(), request.size(), response) ||
++      response.size() < 60 || response[0] != 2 || response[1] != 0x81 ||
++      response[3] != 0)
++    return std::nullopt;
++  if (std::memcmp(response.data() + 24, nonce.data(), nonce.size()) != 0 ||
++      response[36] != 17 || Read16(response.data() + 40) != local_port)
++    return std::nullopt;
++  const uint16_t mapped_port = Read16(response.data() + 42);
++  const std::string external_ip =
++      ExternalIpFromPcp(response.data() + 44, public_ip);
++  if (!mapped_port || external_ip.empty()) return std::nullopt;
++  if (granted_lifetime) *granted_lifetime = Read32(response.data() + 4);
++  return MappedPortEndpoint{external_ip, mapped_port};
++}
++
++}  // namespace
++
++bool NatPortMapper::PlatformSupported() {
++#if defined(_WIN32) || (defined(__APPLE__) && !defined(MINIRTC_IOS)) || \
++    (defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__))
++  return true;
++#else
++  return false;
++#endif
++}
++
++NatPortMapper::NatPortMapper(std::string local_ip, uint16_t local_port)
++    : local_ip_(std::move(local_ip)), local_port_(local_port) {}
++
++NatPortMapper::~NatPortMapper() { Stop(); }
++
++void NatPortMapper::Start(
++    std::function<void(std::optional<MappedPortEndpoint>)> done) {
++  if (thread_.joinable()) return;
++  {
++    std::lock_guard lock(mutex_);
++    done_ = std::move(done);
++    stop_ = false;
++    notified_ = false;
++  }
++  thread_ = std::thread([this] { Run(); });
++}
++
++void NatPortMapper::Stop() {
++  {
++    std::lock_guard lock(mutex_);
++    stop_ = true;
++  }
++  cv_.notify_all();
++  if (!thread_.joinable()) return;
++  if (thread_.get_id() == std::this_thread::get_id()) {
++    thread_.detach();
++    return;
++  }
++  thread_.join();
++}
++
++void NatPortMapper::Notify(std::optional<MappedPortEndpoint> endpoint) {
++  std::function<void(std::optional<MappedPortEndpoint>)> callback;
++  {
++    std::lock_guard lock(mutex_);
++    if (notified_) return;
++    notified_ = true;
++    callback = done_;
++  }
++  if (callback) callback(std::move(endpoint));
++}
++
++void NatPortMapper::Run() {
++  const auto finish = [this] {
++    Notify(std::nullopt);
++  };
++  if (!PlatformSupported() || local_ip_.empty() ||
++      local_port_ == 0 || !EnsureSockets()) {
++    finish();
++    return;
++  }
++
++  std::string gateway_text;
++  if (!DiscoverDefaultGateway(gateway_text)) {
++    LOG_DEBUG("NAT port mapping: no default gateway");
++    finish();
++    return;
++  }
++  sockaddr_in gateway{};
++  gateway.sin_family = AF_INET;
++  gateway.sin_port = htons(kGatewayMappingPort);
++  if (!Ipv4ForSocket(gateway_text, gateway.sin_addr)) {
++    finish();
++    return;
++  }
++
++  const auto handle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
++  if (handle == kInvalidSocket) {
++    finish();
++    return;
++  }
++  SetReceiveTimeout(handle, kResponseTimeoutMs);
++  sockaddr_in local{};
++  local.sin_family = AF_INET;
++  local.sin_port = 0;
++  if (!Ipv4ForSocket(local_ip_, local.sin_addr) ||
++      bind(handle, reinterpret_cast<const sockaddr*>(&local),
++           sizeof(local)) != 0) {
++    CloseSocket(handle);
++    finish();
++    return;
++  }
++
++  std::string public_ip;
++  NatPmpPublicAddress(handle, gateway, public_ip);
++
++  enum class Protocol { None, NatPmp, Pcp } protocol = Protocol::None;
++  std::array<uint8_t, 12> nonce{};
++  {
++    std::random_device device;
++    for (auto& byte : nonce)
++      byte = static_cast<uint8_t>(device() & 0xff);
++  }
++  uint32_t lifetime = kRequestedLifetimeSeconds;
++  uint16_t suggested_port = 0;
++  auto mapping = NatPmpMap(handle, gateway, local_port_, suggested_port,
++                           kRequestedLifetimeSeconds, public_ip, &lifetime);
++  if (mapping) {
++    protocol = Protocol::NatPmp;
++  } else {
++    mapping = PcpMap(handle, gateway, local_ip_, local_port_, suggested_port,
++                     kRequestedLifetimeSeconds, nonce, public_ip, &lifetime);
++    if (mapping) protocol = Protocol::Pcp;
++  }
++  if (!mapping) {
++    LOG_DEBUG("NAT port mapping: NAT-PMP and PCP unavailable for {}:{}",
++              local_ip_, local_port_);
++    CloseSocket(handle);
++    finish();
++    return;
++  }
++
++  LOG_INFO("NAT port mapping established [{}:{}] via {} for {}:{}",
++           mapping->ip, mapping->port,
++           protocol == Protocol::NatPmp ? "NAT-PMP" : "PCP", local_ip_,
++           local_port_);
++  Notify(*mapping);
++  suggested_port = mapping->port;
++
++  while (true) {
++    {
++      std::unique_lock lock(mutex_);
++      const auto renew_after = std::chrono::seconds(
++          std::clamp(lifetime / 2, uint32_t{60}, uint32_t{1800}));
++      if (cv_.wait_for(lock, renew_after, [this] { return stop_; })) break;
++    }
++    std::optional<MappedPortEndpoint> renewed;
++    uint32_t renewed_lifetime = lifetime;
++    if (protocol == Protocol::NatPmp) {
++      renewed = NatPmpMap(handle, gateway, local_port_, suggested_port,
++                          kRequestedLifetimeSeconds, public_ip,
++                          &renewed_lifetime);
++    } else {
++      renewed = PcpMap(handle, gateway, local_ip_, local_port_, suggested_port,
++                       kRequestedLifetimeSeconds, nonce, public_ip,
++                       &renewed_lifetime);
++    }
++    if (renewed) {
++      mapping = renewed;
++      lifetime = renewed_lifetime;
++      suggested_port = mapping->port;
++    } else {
++      LOG_DEBUG("NAT port mapping renewal failed for {}:{}", local_ip_,
++                local_port_);
++      std::unique_lock lock(mutex_);
++      if (cv_.wait_for(lock, std::chrono::seconds(30),
++                       [this] { return stop_; }))
++        break;
++    }
++  }
++
++  // Best-effort release so a later session can reuse the port immediately.
++  if (protocol == Protocol::NatPmp) {
++    NatPmpMap(handle, gateway, local_port_, mapping->port, 0, public_ip,
++              nullptr);
++  } else {
++    PcpMap(handle, gateway, local_ip_, local_port_, mapping->port, 0, nonce,
++           public_ip, nullptr);
++  }
++  CloseSocket(handle);
++}
++
++}  // namespace minirtc
+diff --git a/src/ice/nat_port_mapper.h b/src/ice/nat_port_mapper.h
+new file mode 100644
+index 0000000..0a806d6
+--- /dev/null
++++ b/src/ice/nat_port_mapper.h
+@@ -0,0 +1,57 @@
++/*
++ * Copyright (c) 2026 by DI JUNKUN, All Rights Reserved.
++ */
++
++#ifndef _NAT_PORT_MAPPER_H_
++#define _NAT_PORT_MAPPER_H_
++
++#include <cstdint>
++#include <condition_variable>
++#include <functional>
++#include <mutex>
++#include <optional>
++#include <string>
++#include <thread>
++
++namespace minirtc {
++
++struct MappedPortEndpoint {
++  std::string ip;
++  uint16_t port = 0;
++};
++
++// Best-effort NAT-PMP (RFC 6886) / PCP (RFC 6887) port mapping for the ICE
++// host candidate port. Desktop-only; mobile builds use the platform's own
++// connectivity services instead. The mapper owns a worker thread, invokes the
++// completion callback once, then renews the mapping until Stop().
++class NatPortMapper {
++ public:
++  static bool PlatformSupported();
++
++  NatPortMapper(std::string local_ip, uint16_t local_port);
++  ~NatPortMapper();
++  NatPortMapper(const NatPortMapper&) = delete;
++  NatPortMapper& operator=(const NatPortMapper&) = delete;
++
++  // The callback runs on the mapper thread. It receives nullopt when neither
++  // protocol produced a usable external endpoint.
++  void Start(std::function<void(std::optional<MappedPortEndpoint>)> done);
++  void Stop();
++
++ private:
++  void Run();
++  void Notify(std::optional<MappedPortEndpoint> endpoint);
++
++  std::string local_ip_;
++  uint16_t local_port_ = 0;
++  std::function<void(std::optional<MappedPortEndpoint>)> done_;
++  std::thread thread_;
++  std::mutex mutex_;
++  std::condition_variable cv_;
++  bool stop_ = false;
++  bool notified_ = false;
++};
++
++}  // namespace minirtc
++
++#endif
 diff --git a/src/ice/punch_config.cpp b/src/ice/punch_config.cpp
 index 047abe4..d318a60 100644
 --- a/src/ice/punch_config.cpp
@@ -104,11 +807,121 @@ index 047abe4..d318a60 100644
    struct Field {
      const char* name;
      uint32_t PunchConfig::* member;
+diff --git a/src/ice/punch_scheduler.cpp b/src/ice/punch_scheduler.cpp
+index e2ebe0b..d6a177d 100644
+--- a/src/ice/punch_scheduler.cpp
++++ b/src/ice/punch_scheduler.cpp
+@@ -75,6 +75,24 @@ std::optional<PunchMappingSnapshot> SelectPunchMapping(
+   }
+   return chosen;
+ }
++PunchConfig AdaptivePunchConfig(const PunchConfig& base, PunchMapping mapping) {
++  PunchConfig adaptive = base;
++  if (mapping == PunchMapping::StableObserved) {
++    adaptive.target_port_count = std::min(base.target_port_count, 64u);
++    adaptive.pool_probe_rounds = 1;
++    adaptive.round_duration_ms = std::min(base.round_duration_ms, 6000u);
++    adaptive.probe_pps = std::min(base.probe_pps, 96u);
++    adaptive.burst_packets = std::min(base.burst_packets, 4u);
++  } else if (mapping == PunchMapping::DependentObserved) {
++    adaptive.target_port_count = std::max(base.target_port_count, 512u);
++    adaptive.pool_probe_rounds = std::max(base.pool_probe_rounds, 2u);
++    adaptive.round_duration_ms = std::max(base.round_duration_ms, 10000u);
++    adaptive.probe_pps = std::max(base.probe_pps, 128u);
++  } else {
++    return base;
++  }
++  return adaptive.Validate() ? adaptive : base;
++}
+ Json PunchBudgetJson(const PunchConfig& c) {
+   return {{"pool_size", c.sockets()},
+           {"target_port_count", c.target_port_count},
+@@ -90,10 +108,12 @@ Json PunchBudgetJson(const PunchConfig& c) {
+ std::optional<Json> PunchHello(const PunchMappingSnapshot& s,
+                                const PunchConfig& c, uint64_t gen, int64_t now,
+                                int64_t remaining, bool retry) {
+-  if (!c.enabled() || !c.Validate() || remaining <= 0 || remaining > 30000 ||
+-      ClassifyPunchMapping(s, gen, now, c.mapping_sample_max_age_ms) ==
+-          PunchMapping::Unknown)
++  if (!c.enabled() || !c.Validate() || remaining <= 0 || remaining > 30000)
+     return {};
++  const PunchMapping mapping =
++      ClassifyPunchMapping(s, gen, now, c.mapping_sample_max_age_ms);
++  if (mapping == PunchMapping::Unknown) return {};
++  const PunchConfig budget = AdaptivePunchConfig(c, mapping);
+   Json samples = Json::array();
+   // At most three distinct destinations keep HELLO below the datagram cap.
+   // Preserve contradictory ports in preference to duplicate stable samples.
+@@ -127,7 +147,7 @@ std::optional<Json> PunchHello(const PunchMappingSnapshot& s,
+                   {"foundation", s.foundation},
+                   {"component", s.component}}},
+                 {"samples", samples},
+-                {"budget", PunchBudgetJson(c)},
++                {"budget", PunchBudgetJson(budget)},
+                 {"remaining_ms", remaining},
+                 {"mode", retry ? "pool-wide-retry" : "pool-wide"}};
+   if (ControlPayload(Kind::Hello, hello).empty()) return {};
+diff --git a/src/ice/punch_scheduler.h b/src/ice/punch_scheduler.h
+index 8c63bc5..5c3d36a 100644
+--- a/src/ice/punch_scheduler.h
++++ b/src/ice/punch_scheduler.h
+@@ -29,6 +29,9 @@ struct PunchMappingSnapshot {
+   std::vector<PunchMappingSample> samples;
+ };
+ enum class PunchMapping { Unknown, StableObserved, DependentObserved };
++// Endpoint-independent mappings need only a small port pool; address-dependent
++// mappings keep the wide pool and longer rounds so port prediction still works.
++PunchConfig AdaptivePunchConfig(const PunchConfig&, PunchMapping);
+ PunchMapping ClassifyPunchMapping(const PunchMappingSnapshot&,
+                                   uint64_t generation, int64_t now_ms,
+                                   uint32_t max_age_ms = 15000);
+diff --git a/src/pc/connection_interface.h b/src/pc/connection_interface.h
+index dbe42f7..6b4dc71 100644
+--- a/src/pc/connection_interface.h
++++ b/src/pc/connection_interface.h
+@@ -46,6 +46,7 @@ struct ConnectionInfo {
+   bool enable_srtp;
+   MiniRtcVideoContentType video_content_type;
+   MiniRtcVideoCodec video_codec = MiniRtcVideoCodec::H264;
++  bool video_codec_force = false;
+   MiniRtcVideoQuality video_quality;
+   int video_frame_rate;
+   MiniRtcVideoDegradationPreference video_degradation_preference;
+diff --git a/src/pc/minirtc_connection.cpp b/src/pc/minirtc_connection.cpp
+index cf626a4..3bc5402 100644
+--- a/src/pc/minirtc_connection.cpp
++++ b/src/pc/minirtc_connection.cpp
+@@ -263,7 +263,7 @@ void MiniRtcConnection::ProcessIceWorkMsg(const IceWorkMsg& msg) {
+           info_.enable_srtp,
+           info_.video_content_type, info_.video_quality,
+           info_.video_frame_rate, info_.video_degradation_preference,
+-          preferred_video_pt_,
++          preferred_video_pt_, info_.video_codec_force,
+           video_payload_types_, audio_payload_types_, info_.starting_bitrates,
+           info_.disable_receiver_padding_probing, info_.desktop_realtime_rate_control);
+ 
+@@ -332,7 +332,7 @@ void MiniRtcConnection::ProcessIceWorkMsg(const IceWorkMsg& msg) {
+           info_.enable_srtp,
+           info_.video_content_type, info_.video_quality,
+           info_.video_frame_rate, info_.video_degradation_preference,
+-          preferred_video_pt_,
++          preferred_video_pt_, info_.video_codec_force,
+           video_payload_types_, audio_payload_types_, info_.starting_bitrates,
+           info_.disable_receiver_padding_probing, info_.desktop_realtime_rate_control);
+ 
 diff --git a/src/pc/peer_connection.cpp b/src/pc/peer_connection.cpp
-index 0f74fd5..d616f43 100644
+index 0f74fd5..174d894 100644
 --- a/src/pc/peer_connection.cpp
 +++ b/src/pc/peer_connection.cpp
-@@ -524,6 +524,15 @@ int PeerConnection::Login() {
+@@ -264,6 +264,7 @@ int PeerConnection::Init(PeerConnectionParams params) {
+     hardware_acceleration_ = params.hardware_acceleration;
+     native_video_output_ = params.native_video_output;
+     video_codec_ = params.video_codec;
++    connection_info_.video_codec_force = params.video_codec_force;
+     if (IsValidTurnMode(params.turn_mode)) {
+       turn_mode_ = params.turn_mode;
+     } else {
+@@ -524,6 +525,15 @@ int PeerConnection::Login() {
  #endif
    message["session_resume_version"] = 1;
    message["ice_config_version"] = 1;
@@ -124,11 +937,23 @@ index 0f74fd5..d616f43 100644
    legacy_turn_config_.reset();
    per_connection_ice_config_ = false;
  
+diff --git a/src/pc/peer_connection.h b/src/pc/peer_connection.h
+index e9b28cb..ebdb3f3 100644
+--- a/src/pc/peer_connection.h
++++ b/src/pc/peer_connection.h
+@@ -59,6 +59,7 @@ typedef struct {
+   bool hardware_acceleration;
+   bool native_video_output;
+   MiniRtcVideoCodec video_codec;
++  bool video_codec_force;
+   MiniRtcTurnMode turn_mode;
+   bool enable_srtp;
+   MiniRtcVideoContentType video_content_type;
 diff --git a/src/rtc/minirtc_inner.cpp b/src/rtc/minirtc_inner.cpp
-index a62e5c6..0cd00f9 100644
+index a62e5c6..5ac6594 100644
 --- a/src/rtc/minirtc_inner.cpp
 +++ b/src/rtc/minirtc_inner.cpp
-@@ -31,8 +31,11 @@ MiniRtcPeerPtr* MiniRtcCreatePeer(const MiniRtcParams* params) {
+@@ -31,12 +31,21 @@ MiniRtcPeerPtr* MiniRtcCreatePeer(const MiniRtcParams* params) {
  
  MiniRtcPeerPtr* MiniRtcCreatePeerWithLogDirectory(const MiniRtcParams* params,
                                                   const char* log_directory) {
@@ -141,11 +966,29 @@ index a62e5c6..0cd00f9 100644
  }
  
  MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodec(const MiniRtcParams* params,
+     const char* log_directory, MiniRtcVideoCodec codec) {
++  return MiniRtcCreatePeerWithVideoCodecMode(params, log_directory, codec,
++                                             false);
++}
++
++MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodecMode(const MiniRtcParams* params,
++    const char* log_directory, MiniRtcVideoCodec codec, bool force) {
+   if (codec > MiniRtcVideoCodec::H265) return nullptr;
+   if (!params) {
+     std::cerr << "Params is null" << std::endl;
+@@ -64,6 +73,7 @@ MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodec(const MiniRtcParams* params,
+     peer_ptr->pc_params.hardware_acceleration = params->hardware_acceleration;
+     peer_ptr->pc_params.native_video_output = params->native_video_output;
+     peer_ptr->pc_params.video_codec = codec;
++    peer_ptr->pc_params.video_codec_force = force;
+     peer_ptr->pc_params.turn_mode = params->turn_mode;
+     peer_ptr->pc_params.enable_srtp = params->enable_srtp;
+     peer_ptr->pc_params.video_content_type = params->video_content_type;
 diff --git a/src/transport/ice_transport.cpp b/src/transport/ice_transport.cpp
-index 204f765..e5cd81d 100644
+index 204f765..b0665a6 100644
 --- a/src/transport/ice_transport.cpp
 +++ b/src/transport/ice_transport.cpp
-@@ -225,6 +225,15 @@ VideoTransportCapabilities ParseVideoTransportCapabilities(
+@@ -225,6 +225,63 @@ VideoTransportCapabilities ParseVideoTransportCapabilities(
    return capabilities;
  }
  
@@ -158,10 +1001,246 @@ index 204f765..e5cd81d 100644
 +  return 0;
 +}
 +
++bool ContainsPayload(const std::vector<int>& payloads, int payload_type) {
++  return std::find(payloads.begin(), payloads.end(), payload_type) !=
++         payloads.end();
++}
++
++constexpr const char* kVideoForceAttribute = "a=x-minirtc-video-force:";
++
++// Raise IPv6 candidate priorities by one unused local-preference bit. This
++// keeps candidate type bits intact while making dual-stack pairs try IPv6
++// first; IPv4 remains available and wins automatically when IPv6 checks fail.
++void PreferIpv6CandidatePriority(std::string& sdp) {
++  std::istringstream input(sdp);
++  std::string output;
++  std::string line;
++  bool changed = false;
++  while (std::getline(input, line)) {
++    const bool candidate = line.rfind("a=candidate:", 0) == 0;
++    if (!candidate) {
++      output += line;
++      output += '\n';
++      continue;
++    }
++    std::istringstream fields(line);
++    std::vector<std::string> tokens;
++    std::string token;
++    while (fields >> token) tokens.push_back(token);
++    // a=candidate:<foundation> <component> <transport> <priority> <address> ...
++    if (tokens.size() >= 6 && tokens[4].find(':') != std::string::npos) {
++      const auto priority = ParseUint32(tokens[3]);
++      if (priority && (*priority & (1u << 20)) == 0) {
++        tokens[3] = std::to_string(*priority | (1u << 20));
++        std::string rebuilt;
++        for (const auto& value : tokens) {
++          if (!rebuilt.empty()) rebuilt += ' ';
++          rebuilt += value;
++        }
++        output += rebuilt;
++        output += '\n';
++        changed = true;
++        continue;
++      }
++    }
++    output += line;
++    output += '\n';
++  }
++  if (changed) sdp = std::move(output);
++}
++
  std::string BuildVideoTransportAttributes(int media_pt,
                                            bool include_rtx, bool include_nack,
                                            bool include_fir,
-@@ -1207,18 +1216,29 @@ void IceTransport::AppendLocalSenderSsrcAttributes(
+@@ -296,6 +353,7 @@ IceTransport::IceTransport(
+ 
+ IceTransport::~IceTransport() {
+   is_closed_ = true;
++  nat_port_mapper_.reset();
+   if (ice_io_statistics_) ice_io_statistics_->Stop();
+   SSRCManager::Instance().DeleteSsrc(receiver_rtt_ssrc_);
+ }
+@@ -308,6 +366,7 @@ int IceTransport::SetLocalCapabilities(
+     int video_frame_rate,
+     MiniRtcVideoDegradationPreference video_degradation_preference,
+     rtp::PAYLOAD_TYPE prefered_video_payload_type,
++    bool force_video_codec,
+     std::vector<int>& video_payload_types,
+     std::vector<int>& audio_payload_types,
+     StartingBitrates starting_bitrates, bool disable_receiver_padding_probing,
+@@ -326,6 +385,7 @@ int IceTransport::SetLocalCapabilities(
+   video_frame_rate_ = NormalizeVideoFrameRate(video_frame_rate);
+   video_degradation_preference_ = video_degradation_preference;
+   prefered_video_payload_type_ = prefered_video_payload_type;
++  force_video_codec_ = force_video_codec;
+   support_video_payload_types_ = video_payload_types;
+   support_audio_payload_types_ = audio_payload_types;
+   support_data_payload_types_ = {rtp::PAYLOAD_TYPE::DATA};
+@@ -468,14 +528,14 @@ void IceTransport::OnNewLocalCandidate(NiceAgent* agent, NiceCandidate* cand) {
+     }
+   }
+   std::lock_guard<std::mutex> lock(local_candidate_mutex_);
+-  if (local_gathering_done_sent_) return;
+   gchar* sdp = nice_agent_generate_local_candidate_sdp(agent, cand);
+   if (!sdp) {
+     LOG_WARN("Failed to serialize local ICE candidate");
+     return;
+   }
+-  const std::string candidate_sdp(sdp);
++  std::string candidate_sdp(sdp);
+   g_free(sdp);
++  if (!direct_policy_.enabled()) PreferIpv6CandidatePriority(candidate_sdp);
+   if (!seen_local_candidate_sdps_.insert(candidate_sdp).second) return;
+ 
+   LOG_DEBUG("[{}->{}] local ICE candidate type={} transport={} address={} base={}",
+@@ -513,6 +573,91 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
+   LOG_INFO("ICE gathering done: host={} srflx={} relay={}", host_count,
+            srflx_count, relay_count);
+ 
++  // STUN/UPnP/TURN already produced a reachable public or relayed candidate.
++  // Otherwise try NAT-PMP/PCP on the host port before closing gathering, so
++  // the mapped endpoint can still be signalled as a regular candidate.
++  if (!direct_policy_.enabled() && use_trickle_ice_ &&
++      !nat_mapping_attempted_ && srflx_count == 0 && relay_count == 0 &&
++      NatPortMapper::PlatformSupported()) {
++    MaybeStartNatPortMapping(agent, stream_id);
++    if (nat_mapping_pending_) {
++      ice_agent_->ScheduleOnIceThread(
++          [this] { FinalizeLocalGathering(); }, 900);
++      return;
++    }
++  }
++  FinalizeLocalGathering();
++}
++
++void IceTransport::MaybeStartNatPortMapping(NiceAgent* agent,
++                                            guint stream_id) {
++  std::string local_ip;
++  uint16_t local_port = 0;
++  GSList* candidates = nice_agent_get_local_candidates(
++      agent, stream_id, NICE_COMPONENT_TYPE_RTP);
++  for (GSList* item = candidates; item != nullptr; item = item->next) {
++    auto* candidate = static_cast<NiceCandidate*>(item->data);
++    if (candidate->type != NICE_CANDIDATE_TYPE_HOST ||
++        candidate->transport != NICE_CANDIDATE_TRANSPORT_UDP ||
++        candidate->component_id != NICE_COMPONENT_TYPE_RTP ||
++        nice_address_ip_version(&candidate->addr) != 4 ||
++        nice_address_is_loopback(&candidate->addr))
++      continue;
++    char address[NICE_ADDRESS_STRING_LEN]{};
++    nice_address_to_string(&candidate->addr, address);
++    local_ip = address;
++    local_port = nice_address_get_port(&candidate->addr);
++    break;
++  }
++  g_slist_free_full(candidates,
++                    reinterpret_cast<GDestroyNotify>(nice_candidate_free));
++  if (local_ip.empty() || local_port == 0) return;
++
++  nat_mapping_attempted_ = true;
++  nat_mapping_local_ip_ = local_ip;
++  nat_mapping_local_port_ = local_port;
++  nat_mapping_pending_ = true;
++  nat_port_mapper_ = std::make_unique<NatPortMapper>(local_ip, local_port);
++  IceAgent* ice_agent = ice_agent_.get();
++  nat_port_mapper_->Start(
++      [this, ice_agent](std::optional<MappedPortEndpoint> endpoint) {
++        if (!ice_agent) return;
++        ice_agent->PostToIceThread([this, endpoint] {
++          if (!is_closed_) OnNatPortMapped(endpoint);
++        });
++      });
++  LOG_DEBUG("NAT port mapping requested for {}:{}", local_ip, local_port);
++}
++
++void IceTransport::OnNatPortMapped(std::optional<MappedPortEndpoint> endpoint) {
++  if (!endpoint || endpoint->ip.empty() || endpoint->port == 0) {
++    FinalizeLocalGathering();
++    return;
++  }
++  std::string candidate_sdp =
++      "a=candidate:minirtc-nat 1 UDP 1694498561 " + endpoint->ip + " " +
++      std::to_string(endpoint->port) + " typ srflx raddr " +
++      nat_mapping_local_ip_ + " rport " +
++      std::to_string(nat_mapping_local_port_) + " generation 0\r\n";
++  PreferIpv6CandidatePriority(candidate_sdp);
++  {
++    std::lock_guard<std::mutex> lock(local_candidate_mutex_);
++    if (!seen_local_candidate_sdps_.insert(candidate_sdp).second) return;
++    LOG_INFO("[{}->{}] NAT mapped ICE candidate [{}:{}]", user_id_,
++             remote_user_id_, endpoint->ip, endpoint->port);
++    json message = {{"type", "new_candidate"},
++                    {"transmission_id", transmission_id_},
++                    {"user_id", user_id_},
++                    {"remote_user_id", remote_user_id_},
++                    {"sdp", candidate_sdp},
++                    {"ufrag", local_ice_username_}};
++    if (ice_ws_transport_) ice_ws_transport_->Send(message.dump());
++  }
++  FinalizeLocalGathering();
++}
++
++void IceTransport::FinalizeLocalGathering() {
++  if (is_closed_) return;
+   if (use_trickle_ice_) {
+     std::lock_guard<std::mutex> lock(local_candidate_mutex_);
+     if (local_gathering_done_sent_) return;
+@@ -528,14 +673,13 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
+     if (ice_ws_transport_) {
+       ice_ws_transport_->Send(message.dump());
+     }
++    return;
+   }
+ 
+-  if (!use_trickle_ice_) {
+-    if (offer_peer_) {
+-      SendOffer();
+-    } else {
+-      SendAnswer();
+-    }
++  if (offer_peer_) {
++    SendOffer();
++  } else {
++    SendAnswer();
+   }
+ }
+ 
+@@ -929,6 +1073,7 @@ bool IceTransport::HandleExtendedReport(const RtcpCommonHeader& block) {
+ int IceTransport::DestroyIceTransmission() {
+   LOG_INFO("Destroy ICE transmission");
+   is_closed_ = true;
++  nat_port_mapper_.reset();
+ 
+   if (on_ice_status_change_) {
+     on_ice_status_change_("closed", remote_user_id_);
+@@ -1056,10 +1201,6 @@ int IceTransport::AddRemoteCandidate(const std::string& candidate_sdp,
+   }
+ 
+   if (signal->complete()) return SetRemoteCandidateGatheringDone(signal->ufrag);
+-  if (remote_gathering_done_) {
+-    LOG_WARN("Ignore candidate received after end-of-candidates");
+-    return 0;
+-  }
+   if (!remote_candidate_keys_.insert(signal->sdp).second) {
+     return 0;
+   }
+@@ -1098,6 +1239,7 @@ int IceTransport::SetRemoteCandidateGatheringDone(
+ 
+ int IceTransport::SendOffer() {
+   local_sdp_ = ice_agent_->GenerateLocalSdp();
++  if (!direct_policy_.enabled()) PreferIpv6CandidatePriority(local_sdp_);
+   local_ice_username_ = GetIceUsername(local_sdp_);
+   AppendLocalCapabilitiesToOffer();
+ 
+@@ -1127,6 +1269,7 @@ int IceTransport::SendOffer() {
+ 
+ int IceTransport::SendAnswer() {
+   local_sdp_ = ice_agent_->GenerateLocalSdp();
++  if (!direct_policy_.enabled()) PreferIpv6CandidatePriority(local_sdp_);
+   local_ice_username_ = GetIceUsername(local_sdp_);
+   AppendLocalCapabilitiesToAnswer();
+ 
+@@ -1207,18 +1350,34 @@ void IceTransport::AppendLocalSenderSsrcAttributes(
  }
  
  int IceTransport::AppendLocalCapabilitiesToOffer() {
@@ -173,57 +1252,82 @@ index 204f765..e5cd81d 100644
 -      "UDP/TLS/RTP/SAVPF " + std::to_string(primary);
 -  for (int pt : support_video_payload_types_)
 -    if (pt != primary) video_capabilities += " " + std::to_string(pt);
-+  // Older peers only inspect the first payload on the m-line, so keep the
-+  // legacy H.264 codec there. Upgraded peers read the whole list and select
-+  // the highest codec both sides support.
-+  const int max_rank = VideoPayloadRank(prefered_video_payload_type_);
-+  const bool supports_av1 =
-+      std::find(support_video_payload_types_.begin(),
-+                support_video_payload_types_.end(),
-+                rtp::AV1) != support_video_payload_types_.end();
++  // Advertise every codec this peer can use, highest first (AV1 > H.265 >
++  // H.264). A forced controller request still lists all formats so the
++  // controlled peer can fall back when it does not support the requested one.
++  const int max_rank = force_video_codec_
++                           ? VideoPayloadRank(rtp::AV1)
++                           : VideoPayloadRank(prefered_video_payload_type_);
++  const bool supports_av1 = ContainsPayload(support_video_payload_types_, rtp::AV1);
    const bool offer_hevc =
+-      std::find(support_video_payload_types_.begin(),
+-                support_video_payload_types_.end(),
+-                rtp::H265) != support_video_payload_types_.end();
 +      max_rank >= VideoPayloadRank(rtp::H265) &&
-       std::find(support_video_payload_types_.begin(),
-                 support_video_payload_types_.end(),
-                 rtp::H265) != support_video_payload_types_.end();
++      ContainsPayload(support_video_payload_types_, rtp::H265);
 +  const bool offer_av1 = max_rank >= VideoPayloadRank(rtp::AV1) && supports_av1;
-+  const auto primary = rtp::H264;
-+  std::string video_capabilities =
-+      "UDP/TLS/RTP/SAVPF " + std::to_string(primary);
-+  for (int pt : support_video_payload_types_) {
-+    if (pt == primary) continue;
-+    if (pt == rtp::AV1 && !offer_av1) continue;
-+    if (pt == rtp::H265 && !offer_hevc) continue;
-+    video_capabilities += " " + std::to_string(pt);
++  std::vector<int> ordered_payloads;
++  for (const int payload : {static_cast<int>(rtp::AV1),
++                            static_cast<int>(rtp::H265),
++                            static_cast<int>(rtp::H264)}) {
++    if (payload == rtp::AV1 && !offer_av1) continue;
++    if (payload == rtp::H265 && !offer_hevc) continue;
++    if (ContainsPayload(support_video_payload_types_, payload))
++      ordered_payloads.push_back(payload);
 +  }
++  for (const int payload : support_video_payload_types_)
++    if (!ContainsPayload(ordered_payloads, payload)) ordered_payloads.push_back(payload);
++  if (ordered_payloads.empty()) ordered_payloads.push_back(rtp::H264);
++
++  std::string video_capabilities =
++      "UDP/TLS/RTP/SAVPF " + std::to_string(ordered_payloads.front());
++  for (size_t i = 1; i < ordered_payloads.size(); ++i)
++    video_capabilities += " " + std::to_string(ordered_payloads[i]);
    video_capabilities += " " + std::to_string(rtp::RTX) + " 122";
    if (offer_hevc) video_capabilities += " " + std::to_string(rtp::H265_RTX);
    const std::string audio_capabilities = "UDP/TLS/RTP/SAVPF 111";
-@@ -1233,6 +1253,9 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
+@@ -1232,12 +1391,20 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
+   std::string video_ssrc_lines =
        BuildLocalAbsoluteSendTimeExtmap({video_abs_send_time_ext_id_,
                                          video_abs_recv_time_ext_id_}) +
-       BuildVideoTransportAttributes(primary, true, true, true, true);
+-      BuildVideoTransportAttributes(primary, true, true, true, true);
++      BuildVideoTransportAttributes(rtp::H264, true, true, true, true);
 +  if (offer_av1)
 +    video_ssrc_lines +=
 +        BuildVideoTransportAttributes(rtp::AV1, false, true, true, false);
    if (offer_hevc) {
      video_ssrc_lines += BuildVideoTransportAttributes(rtp::H265, true, true, true, false);
      if (prefered_video_payload_type_ == rtp::H265)
-@@ -1637,13 +1660,10 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
+       video_ssrc_lines += "a=x-minirtc-prefer-h265\n";
+   }
++  if (force_video_codec_ &&
++      ContainsPayload(ordered_payloads, prefered_video_payload_type_)) {
++    video_ssrc_lines += std::string(kVideoForceAttribute) +
++                        std::to_string(prefered_video_payload_type_) + "\n";
++  }
+   std::string audio_ssrc_lines =
+       BuildLocalAbsoluteSendTimeExtmap({audio_abs_send_time_ext_id_,
+                                         audio_abs_recv_time_ext_id_});
+@@ -1637,13 +1804,15 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
    const std::string hevc_mapping =
        "a=rtpmap:" + std::to_string(rtp::H265) + " H265/90000";
    bool mapped_hevc = false;
 -  bool remote_prefers_hevc = false;
++  std::optional<int> remote_forced_payload;
    while (std::getline(section, line)) {
      line = Trim(line);
      mapped_hevc |= line == hevc_mapping;
 -    remote_prefers_hevc |= line == "a=x-minirtc-prefer-h265";
++    if (line.rfind(kVideoForceAttribute, 0) == 0) {
++      const auto parsed = ParseUint32(line.substr(strlen(kVideoForceAttribute)));
++      if (parsed && *parsed <= 127) remote_forced_payload = static_cast<int>(*parsed);
++    }
    }
 -
    std::vector<int> common;
    std::string value;
    while (media >> value) {
-@@ -1658,13 +1678,16 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
+@@ -1658,14 +1827,42 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
      LOG_ERROR("No common video payload type");
      return false;
    }
@@ -234,19 +1338,97 @@ index 204f765..e5cd81d 100644
 -  if (prefer_hevc &&
 -      std::find(common.begin(), common.end(), rtp::H265) != common.end())
 -    negotiated_video_pt_ = rtp::H265;
-+  const int max_rank = VideoPayloadRank(prefered_video_payload_type_);
-+  int best = 0;
-+  for (int pt : common) {
-+    const int rank = VideoPayloadRank(pt);
-+    if (rank > 0 && rank <= max_rank && rank > VideoPayloadRank(best))
-+      best = pt;
+-  LOG_INFO("negotiated video pt [{}]", static_cast<int>(negotiated_video_pt_));
++
++  int chosen = 0;
++  bool chosen_by_force = false;
++  if (force_video_codec_ &&
++      ContainsPayload(common, static_cast<int>(prefered_video_payload_type_))) {
++    chosen = static_cast<int>(prefered_video_payload_type_);
++    chosen_by_force = true;
++    if (remote_forced_payload && *remote_forced_payload != chosen)
++      LOG_WARN("Local forced video codec [{}] overrides remote request [{}]",
++               chosen, *remote_forced_payload);
++  } else if (remote_forced_payload &&
++             ContainsPayload(common, *remote_forced_payload)) {
++    // The controller may be the offerer (direct IP / LAN); honour its request
++    // when this peer really supports that format.
++    chosen = *remote_forced_payload;
++    chosen_by_force = true;
 +  }
-+  negotiated_video_pt_ = best != 0
-+                             ? static_cast<rtp::PAYLOAD_TYPE>(best)
-+                             : static_cast<rtp::PAYLOAD_TYPE>(common.front());
-   LOG_INFO("negotiated video pt [{}]", static_cast<int>(negotiated_video_pt_));
++  if (!chosen) {
++    const int max_rank = force_video_codec_
++                             ? VideoPayloadRank(rtp::AV1)
++                             : VideoPayloadRank(prefered_video_payload_type_);
++    int best = 0;
++    for (int pt : common) {
++      const int rank = VideoPayloadRank(pt);
++      if (rank > 0 && rank <= max_rank && rank > VideoPayloadRank(best))
++        best = pt;
++    }
++    chosen = best != 0 ? best : common.front();
++  }
++  if (force_video_codec_ && !chosen_by_force) {
++    LOG_WARN(
++        "Forced video codec [{}] is not supported by the peer; using [{}]",
++        static_cast<int>(prefered_video_payload_type_), chosen);
++  }
++  negotiated_video_pt_ = static_cast<rtp::PAYLOAD_TYPE>(chosen);
++  LOG_INFO("negotiated video pt [{}] (forced={})", chosen, chosen_by_force);
    return true;
  }
+ 
+diff --git a/src/transport/ice_transport.h b/src/transport/ice_transport.h
+index 4bec06a..e33e0a2 100644
+--- a/src/transport/ice_transport.h
++++ b/src/transport/ice_transport.h
+@@ -18,6 +18,7 @@
+ #include "ice_transport_controller.h"
+ #include "ice_utils.h"
+ #include "io_statistics.h"
++#include "nat_port_mapper.h"
+ #include "receiver_rtt.h"
+ #include "ringbuffer.h"
+ #include "rtcp_packet_info.h"
+@@ -57,6 +58,7 @@ class IceTransport {
+                            MiniRtcVideoDegradationPreference
+                                video_degradation_preference,
+                            rtp::PAYLOAD_TYPE prefered_video_payload_type,
++                           bool force_video_codec,
+                            std::vector<int>& video_payload_types,
+                            std::vector<int>& audio_payload_types,
+                            StartingBitrates starting_bitrates = {},
+@@ -181,6 +183,10 @@ class IceTransport {
+ 
+   void OnGatheringDone(NiceAgent* agent, guint stream_id, gpointer user_ptr);
+ 
++  void MaybeStartNatPortMapping(NiceAgent* agent, guint stream_id);
++  void OnNatPortMapped(std::optional<MappedPortEndpoint> endpoint);
++  void FinalizeLocalGathering();
++
+   void OnNewSelectedPair(NiceAgent* agent, guint stream_id, guint component_id,
+                          const char* lfoundation, const char* rfoundation,
+                          gpointer user_ptr);
+@@ -260,6 +266,11 @@ class IceTransport {
+   std::string remote_sdp_;
+   std::string local_candidates_;
+   std::string remote_candidates_;
++  std::unique_ptr<NatPortMapper> nat_port_mapper_;
++  bool nat_mapping_pending_ = false;
++  bool nat_mapping_attempted_ = false;
++  std::string nat_mapping_local_ip_;
++  uint16_t nat_mapping_local_port_ = 0;
+   unsigned int connection_id_ = 0;
+   bool offer_peer_;
+   std::string transmission_id_;
+@@ -312,6 +323,7 @@ class IceTransport {
+ 
+  private:
+   rtp::PAYLOAD_TYPE prefered_video_payload_type_;
++  bool force_video_codec_ = false;
+   bool remote_capabilities_got_ = false;
+   rtp::PAYLOAD_TYPE remote_prefered_audio_pt_ = rtp::PAYLOAD_TYPE::UNDEFINED;
+   rtp::PAYLOAD_TYPE remote_prefered_data_pt_ = rtp::PAYLOAD_TYPE::UNDEFINED;
 diff --git a/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch b/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch
 new file mode 100644
 index 0000000..0d2077d
@@ -464,3 +1646,16 @@ index a1106e8..0a604d9 100644
      if is_plat("macosx") then
          add_frameworks("SystemConfiguration", "CoreFoundation")
      end
+diff --git a/xmake.lua b/xmake.lua
+index 0b6a166..2b7bf27 100644
+--- a/xmake.lua
++++ b/xmake.lua
+@@ -402,7 +402,7 @@ target("minirtc")
+             add_linkdirs(path.join(get_cuda_dir(), "lib/x64"))
+         end
+         add_links("Shell32", "Advapi32", "Dnsapi", "Shlwapi", "Crypt32", 
+-        "ws2_32", "User32", "Strmiids", "Mfuuid", "Mfplat", "Mf",
++        "ws2_32", "iphlpapi", "User32", "Strmiids", "Mfuuid", "Mfplat", "Mf",
+         "Secur32", "Bcrypt")
+         -- add_links("cuda", "nvencodeapi", "nvcuvid")
+     elseif is_os("linux") then

@@ -290,11 +290,11 @@ void GuiApplication::TickLocalHost() {
           if (!ok) error("Could not apply host settings while a connection is active");
         } else if (op == "connection_settings") {
           const auto turn = message.at("turn").get<int>();
-          const int codec = message.value("codec", message.value("av1", false) ? 1 : 0);
-          if (peer_ && turn >= 0 && turn <= 3 && codec >= 0 &&
-              codec <= static_cast<int>(MiniRtcVideoCodec::H265)) {
+          // The host never chooses a codec: it advertises every supported
+          // format and the controller negotiates the highest common one.
+          if (peer_ && turn >= 0 && turn <= 3) {
             MiniRtcConnectionParams params{};
-            params.video_codec = static_cast<MiniRtcVideoCodec>(codec);
+            params.video_codec = MiniRtcVideoCodec::AV1;
             params.hardware_acceleration = message.value("hardware_acceleration", true);
             params.turn_mode = static_cast<MiniRtcTurnMode>(turn);
             params.desktop_encoding_mode = config_center_->GetDesktopEncodingMode();

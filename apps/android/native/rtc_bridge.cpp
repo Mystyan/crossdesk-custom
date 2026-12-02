@@ -305,7 +305,9 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   // Controllers try the best hardware codec first. If the first connection
   // produces audio but no video, Java reconnects with controller_codec_mode=1
   // to force software H.264 because MiniRTC has no H.265 software fallback.
-  p.hardware_acceleration = controller ? s->controller_codec_mode == 0 : true;
+  // Modes 2 and 3 force hardware H.265 / AV1; the peer falls back to the
+  // highest common codec when it does not advertise the requested format.
+  p.hardware_acceleration = controller ? s->controller_codec_mode != 1 : true;
   // MediaCodec returns retained Surface buffers; software fallback returns
   // pooled CPU NV12 with the same ownership contract.
   p.native_video_output = controller;
@@ -428,14 +430,16 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
     JNIEnv* env, jclass, jlong handle, jstring identity, jstring remote, jstring password, jstring expectedKey, jboolean saved, jint codecMode) {
   auto* s = From(handle);
   if (!s || s->controller) return false;
-  s->controller_codec_mode = codecMode == 0 ? 0 : 1;
+  const int mode = codecMode >= 0 && codecMode <= 3 ? static_cast<int>(codecMode) : 0;
+  s->controller_codec_mode = mode;
   s->controller_login = "C-" + String(env, identity);
   s->remote = String(env, remote);
   auto params = Parameters(s, true);
-  s->controller = MiniRtcCreatePeerWithVideoCodec(
-      &params, nullptr,
-      s->controller_codec_mode == 0 ? MiniRtcVideoCodec::AV1
-                                    : MiniRtcVideoCodec::H264);
+  const MiniRtcVideoCodec codec = mode == 1 ? MiniRtcVideoCodec::H264
+                                : mode == 2 ? MiniRtcVideoCodec::H265
+                                            : MiniRtcVideoCodec::AV1;
+  s->controller = MiniRtcCreatePeerWithVideoCodecMode(
+      &params, nullptr, codec, mode != 0);
   if (!s->controller) return false;
   MiniRtcAddAudioStream(s->controller, kAudioStream);
   MiniRtcAddDataStream(s->controller, kDataStream, false);

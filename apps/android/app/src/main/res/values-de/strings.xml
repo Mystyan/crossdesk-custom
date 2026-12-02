@@ -429,4 +429,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Antippen zum Auswählen, mit zwei Fingern skalieren, erneut antippen zum Bearbeiten"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Größe ändern"</string>
     <string name="text_755651185711f539" formatted="false">"Native Touch-Eingabe"</string>
+    <string name="text_780da4f960961e14" formatted="false">"Videocodec"</string>
+    <string name="text_92e5890a1390f388" formatted="false">"AV1"</string>
+    <string name="text_4c9273efeb401eb6" formatted="false">"Automatisch (höchste)"</string>
 </resources>

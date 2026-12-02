@@ -94,8 +94,7 @@ int PeerUpdateConnectionParams(MiniRtcPeerPtr* peer, const MiniRtcConnectionPara
     const bool use_encoder_default =
         params.desktop_encoding_mode == MiniRtcDesktopEncodingMode::EncoderDefault;
     return send({{"op", "connection_settings"}, {"hardware_acceleration", params.hardware_acceleration},
-                 {"av1", params.video_codec == MiniRtcVideoCodec::AV1},
-                 {"codec", static_cast<int>(params.video_codec)}, {"turn", static_cast<int>(params.turn_mode)},
+                 {"turn", static_cast<int>(params.turn_mode)},
                  {"disable_desktop_realtime_rate_control", use_encoder_default}}) ? 0 : -1;
   }
   return MiniRtcUpdateConnectionParams(peer, &params);

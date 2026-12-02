@@ -34,6 +34,10 @@ class ConfigCenter {
   static int LanguageSettingValue(LANGUAGE language);
   enum class CONNECTION_MODE { DEVICE_ID = 0, DIRECT_IP = 1 };
   enum class VIDEO_ENCODE_FORMAT { H264_H265 = 0, AV1 = 1 };
+  // Controller-side codec selection. AUTO advertises every supported format
+  // and picks the highest common one; the other values request that exact
+  // format and only succeed when the controlled peer supports it.
+  enum class VIDEO_CODEC_MODE { AUTO = 0, H264 = 1, H265 = 2, AV1 = 3 };
   enum class TURN_MODE {
     DISABLED = 0,
     AUTO_UDP_TCP = 1,
@@ -59,6 +63,7 @@ class ConfigCenter {
   int SetIpDirectEnabled(bool enabled);
   int SetDesktopRealtimeRateControl(bool enabled);
   int SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT video_encode_format);
+  int SetVideoCodecMode(VIDEO_CODEC_MODE mode);
   int SetTurnMode(TURN_MODE turn_mode);
   int SetForceRelay(bool force_relay);
   int SetServerHost(const std::string& signal_server_host);
@@ -94,6 +99,8 @@ class ConfigCenter {
   CONNECTION_MODE GetConnectionMode() const;
   bool IsIpDirectEnabled() const;
   VIDEO_ENCODE_FORMAT GetVideoEncodeFormat() const;
+  VIDEO_CODEC_MODE GetVideoCodecMode() const { return video_codec_mode_; }
+  bool IsVideoCodecForced() const { return video_codec_mode_ != VIDEO_CODEC_MODE::AUTO; }
   MiniRtcVideoCodec GetPreferredVideoCodec() const;
   bool IsDesktopRealtimeRateControlEnabled() const { return desktop_realtime_rate_control_.load(); }
   MiniRtcDesktopEncodingMode GetDesktopEncodingMode() const {
@@ -151,6 +158,7 @@ class ConfigCenter {
   bool enable_ip_direct_ = true;
   std::atomic<bool> desktop_realtime_rate_control_{true};
   VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H264_H265;
+  VIDEO_CODEC_MODE video_codec_mode_ = VIDEO_CODEC_MODE::AUTO;
   TURN_MODE turn_mode_ = TURN_MODE::AUTO_UDP_TCP;
   static constexpr int kDefaultDirectStartBitrateBps = 2'500'000;
   static constexpr int kDefaultRelayStartBitrateBps = 1'500'000;

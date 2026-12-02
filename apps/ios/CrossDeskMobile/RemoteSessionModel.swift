@@ -92,6 +92,47 @@ enum VideoAdaptationPolicy: String, CaseIterable, Identifiable {
     }
 }
 
+enum VideoCodecMode: String, CaseIterable, Identifiable {
+    case automatic
+    case h264
+    case h265
+    case av1
+
+    private static let defaultsKey = "crossdesk.mobile.video-codec-mode"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .automatic: return NSLocalizedString("自动（最高）", comment: "")
+        case .h264: return "H.264"
+        case .h265: return "H.265"
+        case .av1: return "AV1"
+        }
+    }
+
+    var bridgeValue: Int {
+        switch self {
+        case .automatic: return 0
+        case .h264: return 1
+        case .h265: return 2
+        case .av1: return 3
+        }
+    }
+
+    static var saved: VideoCodecMode {
+        guard let rawValue = UserDefaults.standard.string(forKey: defaultsKey),
+              let mode = VideoCodecMode(rawValue: rawValue) else {
+            return .automatic
+        }
+        return mode
+    }
+
+    func save() {
+        UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey)
+    }
+}
+
 private struct RemoteVideoFrame {
     let pixelBuffer: CVPixelBuffer
     let encodedSize: CGSize
@@ -314,6 +355,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
     @Published var videoAdaptationPolicy = VideoAdaptationPolicy.saved {
         didSet { videoAdaptationPolicy.save() }
+    }
+    @Published var videoCodecMode = VideoCodecMode.saved {
+        didSet { videoCodecMode.save() }
     }
     @Published var autoLandscape = UserDefaults.standard.object(forKey: AppOrientation.autoLandscapeKey) as? Bool ?? false {
         didSet { UserDefaults.standard.set(autoLandscape, forKey: AppOrientation.autoLandscapeKey) }
@@ -628,6 +672,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             signalStatus = NSLocalizedString("已连接服务器", comment: ""); signalHasError = false
         }
         bridge.setVideoAdaptationPolicy(videoAdaptationPolicy.bridgeValue)
+        bridge.setVideoCodecMode(videoCodecMode.bridgeValue)
         bridge.configure(withSignalHost: configuration.host,
                          signalPort: configuration.signalPort)
         return true

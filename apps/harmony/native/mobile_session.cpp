@@ -330,8 +330,14 @@ class MobileSession {
           password.size()>128 || password.find('@')!=std::string::npos)
         throw std::runtime_error("Invalid remote credentials");
       muted_=false; suspended_=false; controller_login_="C-"+login_.substr(0,login_.find('@'));
+      video_codec_mode_=std::clamp(v.value("codecMode",0),0,3);
       control_context_=std::make_unique<Context>(Context{this,true,connection_});
-      auto p=Parameters(true); controller_=MiniRtcCreatePeer(&p); connecting_=true; connection_started_=Clock::now();
+      auto p=Parameters(true);
+      const MiniRtcVideoCodec codec = video_codec_mode_==1 ? MiniRtcVideoCodec::H264
+                                    : video_codec_mode_==2 ? MiniRtcVideoCodec::H265
+                                                           : MiniRtcVideoCodec::AV1;
+      controller_=MiniRtcCreatePeerWithVideoCodecMode(&p,nullptr,codec,video_codec_mode_!=0);
+      connecting_=true; connection_started_=Clock::now();
       if (!controller_) throw std::runtime_error("Peer creation failed");
       MiniRtcAddAudioStream(controller_,kAudioStream); MiniRtcAddDataStream(controller_,kDataStream,false);
       for (auto stream : {kMouseStream,kKeyboardStream,kControlStream,kClipboardStream,kFileStream,kFileFeedbackStream})
@@ -498,6 +504,7 @@ class MobileSession {
   std::atomic<int> display_{0};
   MiniRtcPeerPtr* identity_=nullptr;
   MiniRtcPeerPtr* controller_=nullptr;
+  int video_codec_mode_=0;
   std::unique_ptr<Context> identity_context_,control_context_;
   std::unique_ptr<mobile_controller::FileTransferSession> files_;
   mobile_controller::DirectConnection direct_;

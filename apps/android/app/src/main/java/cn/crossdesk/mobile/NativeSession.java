@@ -117,6 +117,9 @@ final class NativeSession implements AutoCloseable {
         secrets = new SecretStore(this.context);
         resolutionStore = new RemoteResolutionStore(this.context);
         documents = new SessionDocuments(this.context);
+        // 0 = highest common codec, 1 = H.264, 2 = H.265, 3 = AV1.
+        codecMode = this.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getInt("videoCodecMode", 0);
     }
     void start() {
         if (started || closed) return;

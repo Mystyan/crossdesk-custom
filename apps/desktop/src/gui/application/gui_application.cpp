@@ -1804,6 +1804,14 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_daemon_enabled(enable_daemon_);
   main->set_save_remote_previews(config_center_->IsSaveRemotePreviews());
   main->set_desktop_realtime_rate_control(config_center_->IsDesktopRealtimeRateControlEnabled());
+  main->set_video_codec_index(static_cast<int>(config_center_->GetVideoCodecMode()));
+  slint::SharedVector<slint::SharedString> codec_options;
+  codec_options.push_back(
+      UiText(localization::codec_auto_best[localization_language_index_]));
+  codec_options.push_back(UiText("H.264"));
+  codec_options.push_back(UiText("H.265"));
+  codec_options.push_back(UiText(localization::av1[localization_language_index_]));
+  main->set_video_codec_options(codec_options);
   main->set_pause_video_when_minimized(config_center_->IsPauseVideoWhenMinimized());
   main->set_privacy_on_connect_enabled(
       config_center_->IsEnablePrivacyScreen());
@@ -5376,6 +5384,13 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     return false;
   }
   if (config_center_->SetDesktopRealtimeRateControl(main->get_desktop_realtime_rate_control()) != 0) {
+    if (wall_changed) previous_wall.Save(shared_wall_path);
+    main->set_settings_save_error(UiText(localization::Literal(
+        "保存失败，请重试", localization_language_index_)));
+    return false;
+  }
+  if (config_center_->SetVideoCodecMode(
+          static_cast<ConfigCenter::VIDEO_CODEC_MODE>(main->get_video_codec_index())) != 0) {
     if (wall_changed) previous_wall.Save(shared_wall_path);
     main->set_settings_save_error(UiText(localization::Literal(
         "保存失败，请重试", localization_language_index_)));

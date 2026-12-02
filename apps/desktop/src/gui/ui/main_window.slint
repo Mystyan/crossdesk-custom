@@ -796,6 +796,8 @@ export component MainWindow inherits Window {
     in-out property <bool> daemon-enabled: false;
     in-out property <bool> save-remote-previews: true;
     in-out property <bool> desktop-realtime-rate-control: true;
+    in-out property <int> video-codec-index: 0;
+    in-out property <[string]> video-codec-options: ["自动（最高）", "H.264", "H.265", "AV1"];
     in-out property <bool> pause-video-when-minimized: true;
     // Show the preference on every platform; only adapted hosts can change it.
     in property <bool> privacy-setting-available: false;
@@ -3290,7 +3292,7 @@ export component MainWindow inherits Window {
                         }
                         SettingsGroup {
                             title: GalleryStrings.texts[115];
-                            rows: 2 + (root.auto-virtual-display-available ? 1 : 0);
+                            rows: 3 + (root.auto-virtual-display-available ? 1 : 0);
                             SettingsHintToggleRow {
                                 label: UiStrings.desktop-rate-control;
                                 checked <=> root.desktop-realtime-rate-control;
@@ -3300,9 +3302,17 @@ export component MainWindow inherits Window {
                             }
                             SettingsHintToggleRow {
                                 label: UiStrings.pause-video-when-minimized;
-                                checked <=> root.pause-video-when-minimized; divider: root.auto-virtual-display-available;
+                                checked <=> root.pause-video-when-minimized; divider: true;
                                 hover-changed(show, px, py) => {
                                     root.update-toggle-hint(UiStrings.pause-video-when-minimized-hint, show, px, py);
+                                }
+                            }
+                            SettingsRow {
+                                label: UiStrings.codec; divider: root.auto-virtual-display-available;
+                                SettingsSelect {
+                                    x: parent.width - 192px; y: 4px; width: 180px;
+                                    model: root.video-codec-options;
+                                    current-index <=> root.video-codec-index;
                                 }
                             }
                             if root.auto-virtual-display-available: SettingsToggleRow {

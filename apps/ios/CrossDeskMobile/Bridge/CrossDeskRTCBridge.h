@@ -176,6 +176,9 @@ typedef struct {
 - (void)configureWithSignalHost:(NSString *)host
                      signalPort:(NSInteger)signalPort;
 - (void)setVideoAdaptationPolicy:(CrossDeskVideoAdaptationPolicy)policy;
+// 0 = highest common codec, 1 = H.264, 2 = H.265, 3 = AV1. Values above 0
+// request that exact format when the controlled peer advertises it.
+- (void)setVideoCodecMode:(NSInteger)mode;
 - (void)sendVideoSettingsWithQuality:(NSInteger)quality
                           frameRate:(NSInteger)frameRate
                          preference:(NSInteger)preference

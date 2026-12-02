@@ -361,6 +361,11 @@ struct Mobile {
         MobileSegment({ labels: [tr("帧率优先"), tr("画质优先"), tr("平衡")], selection: this.state.videoPreference,
           changed: (i: number) => this.controller?.setPreference(i) })
       }.padding(12).width('100%').backgroundColor(Color.White).borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
+      this.SectionTitle(tr("视频编码"))
+      Column() {
+        MobileSegment({ labels: [tr("自动（最高）"), 'H.264', 'H.265', 'AV1'], selection: this.state.videoCodecMode,
+          changed: (i: number) => this.controller?.setVideoCodecMode(i) })
+      }.padding(12).width('100%').backgroundColor(Color.White).borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
       this.SectionTitle(tr("屏幕方向"))
       Row() {
         Text(tr("连接建立后锁定横屏")).fontSize(16).fontColor(MobileTheme.ink).layoutWeight(1)

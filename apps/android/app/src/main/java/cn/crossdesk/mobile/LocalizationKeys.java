@@ -435,6 +435,9 @@ final class LocalizationKeys {
         IDS.put("轻点选中，双指缩放，再点编辑", R.string.text_ad676972388dd903);
         IDS.put("调整大小", R.string.text_ca7c055606bf477e);
         IDS.put("原生触控", R.string.text_755651185711f539);
+        IDS.put("视频编码", R.string.text_780da4f960961e14);
+        IDS.put("AV1", R.string.text_92e5890a1390f388);
+        IDS.put("自动（最高）", R.string.text_4c9273efeb401eb6);
     }
     private LocalizationKeys() {}
 }

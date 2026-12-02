@@ -50,6 +50,20 @@ std::optional<ConfigCenter::VIDEO_ENCODE_FORMAT> VideoFormatFromSetting(long val
   }
 }
 
+ConfigCenter::VIDEO_CODEC_MODE VideoCodecModeFromSetting(long value) {
+  using Mode = ConfigCenter::VIDEO_CODEC_MODE;
+  switch (value) {
+    case static_cast<long>(Mode::H264):
+      return Mode::H264;
+    case static_cast<long>(Mode::H265):
+      return Mode::H265;
+    case static_cast<long>(Mode::AV1):
+      return Mode::AV1;
+    default:
+      return Mode::AUTO;
+  }
+}
+
 bool IsValidTurnModeValue(long value) {
   return value >= static_cast<long>(ConfigCenter::TURN_MODE::DISABLED) &&
          value <= static_cast<long>(ConfigCenter::TURN_MODE::FORCE_TCP);
@@ -155,6 +169,8 @@ int ConfigCenter::Load() {
   }
   const long codec = ini_->GetLongValue(section_, "video_encode_format", 0);
   video_encode_format_ = VideoFormatFromSetting(codec).value_or(VIDEO_ENCODE_FORMAT::H264_H265);
+  video_codec_mode_ = VideoCodecModeFromSetting(
+      ini_->GetLongValue(section_, "video_codec_mode", 0));
 
   const char* turn_mode_value = ini_->GetValue(section_, "turn_mode", nullptr);
   if (turn_mode_value != nullptr && strlen(turn_mode_value) > 0) {
@@ -540,6 +556,16 @@ int ConfigCenter::SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT format) {
   return 0;
 }
 
+int ConfigCenter::SetVideoCodecMode(VIDEO_CODEC_MODE mode) {
+  if (mode != VIDEO_CODEC_MODE::AUTO && mode != VIDEO_CODEC_MODE::H264 &&
+      mode != VIDEO_CODEC_MODE::H265 && mode != VIDEO_CODEC_MODE::AV1)
+    return -1;
+  if (StoreValues({{"video_codec_mode", std::to_string(static_cast<int>(mode))}}) != 0)
+    return -1;
+  video_codec_mode_ = mode;
+  return 0;
+}
+
 int ConfigCenter::SetTurnMode(TURN_MODE mode) {
   if (!IsValidTurnModeValue(static_cast<long>(mode))) return -1;
   if (StoreValues({{"turn_mode", std::to_string(static_cast<int>(mode))},
@@ -867,9 +893,19 @@ ConfigCenter::VIDEO_ENCODE_FORMAT ConfigCenter::GetVideoEncodeFormat() const {
 }
 
 MiniRtcVideoCodec ConfigCenter::GetPreferredVideoCodec() const {
-  // Codec selection is negotiated by both peers from the advertised support
-  // list; no host-side preference is exposed or persisted any more.
-  return MiniRtcVideoCodec::AV1;
+  switch (video_codec_mode_) {
+    case VIDEO_CODEC_MODE::H264:
+      return MiniRtcVideoCodec::H264;
+    case VIDEO_CODEC_MODE::H265:
+      return MiniRtcVideoCodec::H265;
+    case VIDEO_CODEC_MODE::AV1:
+      return MiniRtcVideoCodec::AV1;
+    case VIDEO_CODEC_MODE::AUTO:
+    default:
+      // AUTO keeps the widest ceiling; MiniRTC advertises every supported
+      // codec and the two peers pick the highest common one.
+      return MiniRtcVideoCodec::AV1;
+  }
 }
 
 ConfigCenter::TURN_MODE ConfigCenter::GetTurnMode() const {

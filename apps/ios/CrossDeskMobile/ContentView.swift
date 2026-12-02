@@ -1101,6 +1101,14 @@ private struct ServerSettingsView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            Section(NSLocalizedString("视频编码", comment: "")) {
+                Picker(NSLocalizedString("视频编码格式", comment: ""), selection: $session.videoCodecMode) {
+                    ForEach(VideoCodecMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
             Section {
                 Toggle(NSLocalizedString("连接建立后锁定横屏", comment: ""), isOn: $session.autoLandscape)
             } header: {
