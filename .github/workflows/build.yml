@@ -42,6 +42,8 @@ concurrency:
 jobs:
   prepare:
     name: Resolve version and changed products
+    # Documentation-only and explicit [skip ci] commits do not build.
+    if: github.ref_type == 'tag' || !contains(github.event.head_commit.message || '', '[skip ci]')
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -1139,8 +1141,8 @@ jobs:
       - name: Download MCP artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: "mcp-*"
-          path: staging
+          name: mcp-package
+          path: staging/mcp-package
 
       - name: Prepare release notes
         shell: bash
