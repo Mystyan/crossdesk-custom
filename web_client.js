@@ -874,8 +874,14 @@ function applyVideoCodecPreferences(peer, selection) {
   const preferred = capabilities.codecs.filter(codec =>
     String(codec.mimeType || "").toLowerCase() === preferredMime);
   if (!preferred.length) return;
-  const ordered = [...preferred, ...capabilities.codecs.filter(codec =>
-    String(codec.mimeType || "").toLowerCase() !== preferredMime)];
+  // A forced format must also restrict the answer, otherwise the host would
+  // still pick its highest common codec. Keep RTX so retransmissions survive.
+  const ordered = selection.forced
+    ? capabilities.codecs.filter(codec =>
+        String(codec.mimeType || "").toLowerCase() === preferredMime ||
+        /\/rtx$/i.test(String(codec.mimeType || "")))
+    : [...preferred, ...capabilities.codecs.filter(codec =>
+        String(codec.mimeType || "").toLowerCase() !== preferredMime)];
   for (const transceiver of peer.getTransceivers()) {
     if (transceiver?.receiver?.track?.kind !== "video") continue;
     try {
