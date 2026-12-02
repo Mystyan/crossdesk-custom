@@ -87,6 +87,14 @@ package("slint")
             rc = rc:gsub("\\", "/")
             table.insert(configs, "-DCMAKE_RC_COMPILER=" .. rc)
             table.insert(configs, "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded")
+            -- Corrosion discovers Rust through rustup, which has no default
+            -- toolchain in the xmake package environment; point it at the
+            -- toolchain installed by the local rust package instead.
+            local rust = package:dep("rust")
+            if rust then
+                table.insert(configs, "-DRust_COMPILER=" ..
+                    path.join(rust:installdir(), "bin", "rustc.exe"):gsub("\\", "/"))
+            end
 
             -- Slint is a Rust cdylib: CMake's /MT setting alone does not affect it.
             -- Encoded flags take precedence over RUSTFLAGS set by Corrosion.

@@ -16,6 +16,14 @@ package("rust")
         local version = package:version():shortstr()
         local toolchain_name = version .. "-" .. host_target
         local rustup_home = assert(os.getenv("RUSTUP_HOME"), "cannot find rustup home")
+        local rustup_home_default = rustup_home
+        if is_host("windows") then
+            -- The Windows runner cannot rename rustup's partial downloads on
+            -- its D: cache drive; install the toolchain on the system drive.
+            rustup_home = path.join(os.getenv("USERPROFILE") or "C:\\",
+                "crossdesk-rustup")
+            os.setenv("RUSTUP_HOME", rustup_home)
+        end
 
         os.vrunv("rustup", {"install", "--no-self-update", toolchain_name})
         os.vmv(path.join(rustup_home, "toolchains", toolchain_name, "*"), package:installdir())
@@ -23,6 +31,14 @@ package("rust")
         -- Keep the Xmake-managed toolchain isolated from rustup after installation.
         os.vrm(path.join(rustup_home, "toolchains", toolchain_name))
         os.vrm(path.join(rustup_home, "update-hashes", toolchain_name))
+
+        if is_host("windows") then
+            -- Slint's CMake build discovers Rust through rustup, so expose the
+            -- relocated toolchain as the default toolchain in the package home.
+            os.setenv("RUSTUP_HOME", rustup_home_default)
+            os.vrunv("rustup", {"toolchain", "link", "crossdesk", package:installdir()})
+            os.vrunv("rustup", {"default", "crossdesk"})
+        end
 
         package:addenv("RC", "bin/rustc" .. (is_host("windows") and ".exe" or ""))
         package:mark_as_pathenv("RC")
