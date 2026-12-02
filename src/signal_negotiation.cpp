@@ -159,12 +159,17 @@ void SignalNegotiation::AddLoginIceConfig(json& message, const json& request,
 }
 
 void SignalNegotiation::AddConnectionIceConfig(
-    json& message, const std::string& user_id) const {
+    json& message, const std::string& user_id, bool include_turn_tls) const {
   if (ice_config_issuer_) {
-    message.update(ice_config_issuer_->Issue(user_id));
+    message.update(ice_config_issuer_->Issue(user_id, include_turn_tls));
   } else {
     AddTurnCredentials(message, user_id);
   }
+}
+
+bool SignalNegotiation::SupportsTurnTls(
+    websocketpp::connection_hdl hdl) const {
+  return turn_tls_clients_.find(hdl) != turn_tls_clients_.end();
 }
 
 void SignalNegotiation::RunCredentialWork(websocketpp::connection_hdl hdl,
@@ -399,10 +404,25 @@ void SignalNegotiation::AddLoginCapabilities(websocketpp::connection_hdl hdl,
     receipt_hosts_.insert(hdl);
     reply["join_delivery_version"] = 1;
   }
+  const auto capabilities = request.find("client_capabilities");
+  if (capabilities != request.end() && capabilities->is_object()) {
+    const auto turn_tls = capabilities->find("turn_tls");
+    bool supported = false;
+    if (turn_tls != capabilities->end()) {
+      if (turn_tls->is_boolean()) {
+        supported = turn_tls->get<bool>();
+      } else if (turn_tls->is_number()) {
+        supported = turn_tls->get<double>() >= 1.0;
+      }
+    }
+    if (supported) turn_tls_clients_[hdl] = true;
+    reply["server_capabilities"] = {{"turn_tls", 1}};
+  }
 }
 
 void SignalNegotiation::ForgetSignalingHandle(websocketpp::connection_hdl hdl) {
   receipt_hosts_.erase(hdl);
+  turn_tls_clients_.erase(hdl);
 }
 
 bool SignalNegotiation::CompleteLogin(websocketpp::connection_hdl hdl,
@@ -830,7 +850,7 @@ bool SignalNegotiation::join_transmission(websocketpp::connection_hdl hdl,
         }
         if (!generation.empty()) message["route_generation"] = generation;
         if (recovery_) recovery_->Issue(transmission_id, host_id, user_id, hdl);
-        AddConnectionIceConfig(message, host_id);
+        AddConnectionIceConfig(message, host_id, SupportsTurnTls(host_hdl));
         send_msg_(host_hdl, message);
       });
 
@@ -976,7 +996,8 @@ bool SignalNegotiation::offer(websocketpp::connection_hdl hdl, const json& j) {
     if (!generation.empty()) message["route_generation"] = generation;
     if (!sdp.empty() && !receipt_hosts_.count(hdl))
       ConfirmDelivery({transmission_id, remote_user_id}, hdl, {});
-    AddConnectionIceConfig(message, remote_user_id);
+    AddConnectionIceConfig(message, remote_user_id,
+                           SupportsTurnTls(destination_hdl));
     LOG_INFO("[{}] send offer to [{}]", user_id, remote_user_id);
     send_msg_(destination_hdl, message);
 

@@ -138,6 +138,13 @@ target("turn_credentials_test")
     add_files("tests/turn_credentials_test.cpp")
     add_includedirs("src")
 
+target("ice_server_config_issuer_test")
+    set_kind("binary")
+    set_default(false)
+    add_deps("negotiation")
+    add_files("tests/ice_server_config_issuer_test.cpp")
+    add_includedirs("src", "src/log")
+
 target("admin_auth_test")
     set_kind("binary")
     set_default(false)

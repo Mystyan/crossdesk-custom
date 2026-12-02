@@ -20,11 +20,15 @@ class IceServerConfigIssuer {
   IceServerConfigIssuer(const nlohmann::json& servers,
                         const std::string& default_secret,
                         uint32_t ttl_seconds);
-  nlohmann::json Issue(const std::string& recipient) const;
+  // include_turn_tls must be set only for clients that advertised the TURN/TLS
+  // capability; older clients reject the whole list when they see turns:.
+  nlohmann::json Issue(const std::string& recipient,
+                       bool include_turn_tls = false) const;
 
  private:
   struct Server {
     nlohmann::json urls;
+    bool turn_tls = false;
     std::optional<TurnCredentialIssuer> credentials;
   };
   std::vector<Server> servers_;

@@ -95,7 +95,9 @@ class SignalNegotiation {
   bool AddTurnCredentials(json& message, const std::string& user_id) const;
   void AddLoginIceConfig(json& message, const json& request,
                          const std::string& user_id) const;
-  void AddConnectionIceConfig(json& message, const std::string& user_id) const;
+  void AddConnectionIceConfig(json& message, const std::string& user_id,
+                              bool include_turn_tls) const;
+  bool SupportsTurnTls(websocketpp::connection_hdl hdl) const;
   void AuthenticateDevice(websocketpp::connection_hdl hdl,
                           const std::string& source_address,
                           const std::string& device_id,
@@ -126,6 +128,11 @@ class SignalNegotiation {
   DeviceDBManager* device_db_manager_;
   std::shared_ptr<TurnCredentialIssuer> turn_credential_issuer_;
   std::shared_ptr<IceServerConfigIssuer> ice_config_issuer_;
+  // Clients that declared the TURN/TLS capability on login. Application
+  // worker owned; a turn: list would make older clients reject all ICE data.
+  std::map<websocketpp::connection_hdl, bool,
+           std::owner_less<websocketpp::connection_hdl>>
+      turn_tls_clients_;
   std::shared_ptr<DeviceAuthLimiter> device_auth_limiter_;
   CredentialWorkLimiter credential_work_limiter_;
   struct LoginChallenge {
