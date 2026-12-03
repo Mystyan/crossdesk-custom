@@ -984,6 +984,85 @@ index a62e5c6..5ac6594 100644
      peer_ptr->pc_params.turn_mode = params->turn_mode;
      peer_ptr->pc_params.enable_srtp = params->enable_srtp;
      peer_ptr->pc_params.video_content_type = params->video_content_type;
+diff --git a/src/transport/channel/media_channel.h b/src/transport/channel/media_channel.h
+index efe7ab1..47ada43 100644
+--- a/src/transport/channel/media_channel.h
++++ b/src/transport/channel/media_channel.h
+@@ -45,6 +45,8 @@ class MediaChannel {
+   virtual void SetFecEnabled(bool enabled) {}
+   // Invoked on the serialized pacer queue after initialization.
+   virtual void SetFecProtection(const FecProtectionConfig& config) {}
++  // Adapt RTP payload sizing when ICE selects or leaves a TURN relay path.
++  virtual void SetRelayPath(bool relay) {}
+ 
+   virtual void SetSendPaused(bool paused) {}
+ 
+diff --git a/src/transport/channel/video_channel_send.cpp b/src/transport/channel/video_channel_send.cpp
+index 665c9de..d2eed89 100644
+--- a/src/transport/channel/video_channel_send.cpp
++++ b/src/transport/channel/video_channel_send.cpp
+@@ -127,6 +127,7 @@ void VideoChannelSend::Initialize(rtp::PAYLOAD_TYPE payload_type,
+       });
+   rtp_packetizer_ = RtpPacketizer::Create(payload_type, ssrc_);
+   if (fec_enabled_ && rtx_enabled_) rtp_packetizer_->SetMaxPayloadSize(1100);
++  ApplyPayloadSize();
+   padding_packetizer_ = RtpPacketizer::Create(
+       payload_type, rtx_enabled_ ? rtx_ssrc_ : ssrc_);
+   rtp_packetizer_->SetAbsoluteSendTimeExtensionId(
+@@ -147,6 +148,24 @@ void VideoChannelSend::SetAbsoluteSendTimeExtensionId(
+   }
+ }
+ 
++void VideoChannelSend::SetRelayPath(bool relay) {
++  relay_path_ = relay;
++  ApplyPayloadSize();
++}
++
++void VideoChannelSend::ApplyPayloadSize() {
++  if (!rtp_packetizer_) return;
++  // Cellular TURN paths can have a smaller path MTU. Keeping each RTP
++  // datagram under the carrier MTU avoids fragment loss that otherwise
++  // prevents a receiver from obtaining its first decodable frame.
++  if (relay_path_) {
++    rtp_packetizer_->SetMaxPayloadSize(1000);
++  } else {
++    rtp_packetizer_->SetMaxPayloadSize(fec_enabled_ && rtx_enabled_ ? 1100
++                                                                   : MAX_NALU_LEN);
++  }
++}
++
+ void VideoChannelSend::OnSentRtpPacket(
+     std::unique_ptr<webrtc::RtpPacketToSend> packet) {
+   if (!packet) {
+diff --git a/src/transport/channel/video_channel_send.h b/src/transport/channel/video_channel_send.h
+index d921c22..6235699 100644
+--- a/src/transport/channel/video_channel_send.h
++++ b/src/transport/channel/video_channel_send.h
+@@ -65,6 +65,8 @@ class VideoChannelSend : public MediaChannel {
+   void Destroy() override;
+   void SetFecEnabled(bool enabled) override { fec_enabled_ = enabled; }
+   void SetFecProtection(const FecProtectionConfig& config) override;
++  // TURN relay paths may have a smaller path MTU than direct LAN routes.
++  void SetRelayPath(bool relay) override;
+   // Called on the pacer queue when pausing this peer's video.
+   void ResetSendState();
+ 
+@@ -93,6 +95,7 @@ class VideoChannelSend : public MediaChannel {
+   int32_t ReSendPacket(uint16_t packet_id);
+   void ProcessPendingNacks();
+   void MaybeSendSenderReport(const webrtc::RtpPacketToSend& packet);
++  void ApplyPayloadSize();
+ 
+  private:
+   std::string channel_name_;
+@@ -108,6 +111,7 @@ class VideoChannelSend : public MediaChannel {
+   uint32_t rtx_ssrc_ = 0;
+   bool rtx_enabled_ = false;
+   bool fec_enabled_ = false;
++  bool relay_path_ = false;
+   struct FecSendState;
+   std::shared_ptr<FecSendState> fec_state_;
+   static void EnqueueRepairs(const std::shared_ptr<FecSendState>& state,
 diff --git a/src/transport/ice_transport.cpp b/src/transport/ice_transport.cpp
 index 204f765..f52817d 100644
 --- a/src/transport/ice_transport.cpp
@@ -1448,6 +1527,51 @@ index 4bec06a..e33e0a2 100644
    bool remote_capabilities_got_ = false;
    rtp::PAYLOAD_TYPE remote_prefered_audio_pt_ = rtp::PAYLOAD_TYPE::UNDEFINED;
    rtp::PAYLOAD_TYPE remote_prefered_data_pt_ = rtp::PAYLOAD_TYPE::UNDEFINED;
+diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
+index 409d37e..92bf9ee 100644
+--- a/src/transport/ice_transport_controller.cpp
++++ b/src/transport/ice_transport_controller.cpp
+@@ -563,6 +563,10 @@ uint32_t IceTransportController::AddVideoSendChannel(
+     }
+     context->ssrc = context->transceiver->GetSsrc();
+     context->rtx_ssrc = context->transceiver->GetRtxSsrc();
++    // A channel created after ICE selected a relay route never sees a
++    // SetRelayPath transition, so seed it with the current path state.
++    context->transceiver->SetRelayPath(relay_path_state_.load(
++                                           std::memory_order_acquire) == 1);
+   }
+   return context->transceiver ? context->transceiver->GetSsrc() : 0;
+ }
+@@ -2583,7 +2587,28 @@ void IceTransportController::UpdateNetworkAvaliablity(bool network_available) {
+ }
+ 
+ void IceTransportController::SetRelayPath(bool relay_path) {
+-  relay_path_state_.store(relay_path ? 1 : 0);
++  const int next_state = relay_path ? 1 : 0;
++  const bool changed =
++      relay_path_state_.exchange(next_state, std::memory_order_acq_rel) !=
++      next_state;
++
++  {
++    std::shared_lock lock(stream_senders_mutex_);
++    for (const auto& [_, context] : stream_senders_) {
++      if (context && context->type == StreamType::kVideo &&
++          context->transceiver) {
++        context->transceiver->SetRelayPath(relay_path);
++      }
++    }
++  }
++
++  if (relay_path && changed) {
++    // The relay route usually carries a smaller path MTU, so the sender just
++    // reduced its RTP payload size. Request a fresh key frame to let the
++    // receiver start decoding again with the new packetization.
++    FullIntraRequestAllVideoStreams();
++  }
++
+   if (!task_queue_cc_ || !controller_) return;
+ 
+   // Queue the reset while holding the adapter lock, before any packet on the
 diff --git a/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch b/thirdparty/libnice/patches/relay_upgrade_periodic_0.1.24.patch
 new file mode 100644
 index 0000000..0d2077d

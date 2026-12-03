@@ -91,14 +91,14 @@ final class NativeSession implements AutoCloseable {
     }};
     private final Runnable timeout;
     // Best-effort codec redundancy: the first connection uses the best codec
-    // (hardware H.265). If audio arrives but no video frame does, reconnect
-    // once with software H.264 instead of leaving the user on a black screen.
+    // (hardware H.265/AV1). If no video frame arrives, reconnect once with
+    // H.264 instead of leaving the user on a black screen. Audio is not a
+    // prerequisite: relay sessions may never receive an audio packet.
     private final Runnable videoWatchdog = new Runnable() { public void run() {
         if (closed || !connected) return;
         long now = android.os.SystemClock.elapsedRealtime();
         if (lastVideoFrameAt >= connectedAt) return;
-        if (now - connectedAt >= 8000 && lastAudioAt >= connectedAt &&
-                codecMode == 0 && !codecFallbackTried) {
+        if (now - connectedAt >= 8000 && codecMode == 0 && !codecFallbackTried) {
             codecFallbackTried = true;
             ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
             execute(NativeSession.this::restartWithFallback);

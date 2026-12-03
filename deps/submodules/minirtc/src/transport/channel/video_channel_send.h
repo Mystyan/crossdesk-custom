@@ -65,6 +65,8 @@ class VideoChannelSend : public MediaChannel {
   void Destroy() override;
   void SetFecEnabled(bool enabled) override { fec_enabled_ = enabled; }
   void SetFecProtection(const FecProtectionConfig& config) override;
+  // TURN relay paths may have a smaller path MTU than direct LAN routes.
+  void SetRelayPath(bool relay) override;
   // Called on the pacer queue when pausing this peer's video.
   void ResetSendState();
 
@@ -93,6 +95,7 @@ class VideoChannelSend : public MediaChannel {
   int32_t ReSendPacket(uint16_t packet_id);
   void ProcessPendingNacks();
   void MaybeSendSenderReport(const webrtc::RtpPacketToSend& packet);
+  void ApplyPayloadSize();
 
  private:
   std::string channel_name_;
@@ -108,6 +111,7 @@ class VideoChannelSend : public MediaChannel {
   uint32_t rtx_ssrc_ = 0;
   bool rtx_enabled_ = false;
   bool fec_enabled_ = false;
+  bool relay_path_ = false;
   struct FecSendState;
   std::shared_ptr<FecSendState> fec_state_;
   static void EnqueueRepairs(const std::shared_ptr<FecSendState>& state,
