@@ -26,13 +26,19 @@ typedef enum {
   H265_RTX = 126,
   OPUS = 111,
   RS_FEC = 122,
+  AV1_RTX = 125,
   RTX = 127,
   DATA = 120,
   KCP = 121
 } PAYLOAD_TYPE;
 
 inline PAYLOAD_TYPE VideoRtxPayloadType(int media_pt) {
-  return media_pt == H265 ? H265_RTX : RTX;
+  if (media_pt == H265) return H265_RTX;
+  // RTX payload types must be unique per media format: H.264 and AV1 are both
+  // advertised in one m= line, so sharing 127 would make the apt mapping
+  // ambiguous and browsers would reject the session.
+  if (media_pt == AV1) return AV1_RTX;
+  return RTX;
 }
 
 typedef struct {

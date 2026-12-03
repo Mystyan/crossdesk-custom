@@ -984,6 +984,31 @@ index a62e5c6..5ac6594 100644
      peer_ptr->pc_params.turn_mode = params->turn_mode;
      peer_ptr->pc_params.enable_srtp = params->enable_srtp;
      peer_ptr->pc_params.video_content_type = params->video_content_type;
+diff --git a/src/rtp/rtp_packet/rtp_defines.h b/src/rtp/rtp_packet/rtp_defines.h
+index 2ff3963..3b27fbf 100644
+--- a/src/rtp/rtp_packet/rtp_defines.h
++++ b/src/rtp/rtp_packet/rtp_defines.h
+@@ -26,13 +26,19 @@ typedef enum {
+   H265_RTX = 126,
+   OPUS = 111,
+   RS_FEC = 122,
++  AV1_RTX = 125,
+   RTX = 127,
+   DATA = 120,
+   KCP = 121
+ } PAYLOAD_TYPE;
+ 
+ inline PAYLOAD_TYPE VideoRtxPayloadType(int media_pt) {
+-  return media_pt == H265 ? H265_RTX : RTX;
++  if (media_pt == H265) return H265_RTX;
++  // RTX payload types must be unique per media format: H.264 and AV1 are both
++  // advertised in one m= line, so sharing 127 would make the apt mapping
++  // ambiguous and browsers would reject the session.
++  if (media_pt == AV1) return AV1_RTX;
++  return RTX;
+ }
+ 
+ typedef struct {
 diff --git a/src/transport/channel/media_channel.h b/src/transport/channel/media_channel.h
 index efe7ab1..47ada43 100644
 --- a/src/transport/channel/media_channel.h
@@ -1064,7 +1089,7 @@ index d921c22..6235699 100644
    std::shared_ptr<FecSendState> fec_state_;
    static void EnqueueRepairs(const std::shared_ptr<FecSendState>& state,
 diff --git a/src/transport/ice_transport.cpp b/src/transport/ice_transport.cpp
-index 204f765..f52817d 100644
+index 204f765..4452680 100644
 --- a/src/transport/ice_transport.cpp
 +++ b/src/transport/ice_transport.cpp
 @@ -225,13 +225,80 @@ VideoTransportCapabilities ParseVideoTransportCapabilities(
@@ -1338,7 +1363,7 @@ index 204f765..f52817d 100644
    local_ice_username_ = GetIceUsername(local_sdp_);
    AppendLocalCapabilitiesToAnswer();
  
-@@ -1207,18 +1362,34 @@ void IceTransport::AppendLocalSenderSsrcAttributes(
+@@ -1207,19 +1362,36 @@ void IceTransport::AppendLocalSenderSsrcAttributes(
  }
  
  int IceTransport::AppendLocalCapabilitiesToOffer() {
@@ -1382,9 +1407,11 @@ index 204f765..f52817d 100644
 +  for (size_t i = 1; i < ordered_payloads.size(); ++i)
 +    video_capabilities += " " + std::to_string(ordered_payloads[i]);
    video_capabilities += " " + std::to_string(rtp::RTX) + " 122";
++  if (offer_av1) video_capabilities += " " + std::to_string(rtp::AV1_RTX);
    if (offer_hevc) video_capabilities += " " + std::to_string(rtp::H265_RTX);
    const std::string audio_capabilities = "UDP/TLS/RTP/SAVPF 111";
-@@ -1232,12 +1403,20 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
+   const std::string data_capabilities = "UDP/TLS/RTP/SAVPF 120 121";
+@@ -1232,12 +1404,20 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
    std::string video_ssrc_lines =
        BuildLocalAbsoluteSendTimeExtmap({video_abs_send_time_ext_id_,
                                          video_abs_recv_time_ext_id_}) +
@@ -1392,7 +1419,7 @@ index 204f765..f52817d 100644
 +      BuildVideoTransportAttributes(rtp::H264, true, true, true, true);
 +  if (offer_av1)
 +    video_ssrc_lines +=
-+        BuildVideoTransportAttributes(rtp::AV1, false, true, true, false);
++        BuildVideoTransportAttributes(rtp::AV1, true, true, true, false);
    if (offer_hevc) {
      video_ssrc_lines += BuildVideoTransportAttributes(rtp::H265, true, true, true, false);
      if (prefered_video_payload_type_ == rtp::H265)
@@ -1406,7 +1433,7 @@ index 204f765..f52817d 100644
    std::string audio_ssrc_lines =
        BuildLocalAbsoluteSendTimeExtmap({audio_abs_send_time_ext_id_,
                                          audio_abs_recv_time_ext_id_});
-@@ -1637,13 +1816,15 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
+@@ -1637,13 +1817,15 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
    const std::string hevc_mapping =
        "a=rtpmap:" + std::to_string(rtp::H265) + " H265/90000";
    bool mapped_hevc = false;
@@ -1425,7 +1452,7 @@ index 204f765..f52817d 100644
    std::vector<int> common;
    std::string value;
    while (media >> value) {
-@@ -1658,14 +1839,42 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
+@@ -1658,14 +1840,42 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
      LOG_ERROR("No common video payload type");
      return false;
    }
@@ -1476,6 +1503,32 @@ index 204f765..f52817d 100644
    return true;
  }
  
+@@ -1923,6 +2133,7 @@ uint8_t IceTransport::CheckIsRtpPacket(const char* buffer, size_t size) {
+                              payload_type != rtp::PAYLOAD_TYPE::AV1 &&
+                              payload_type != rtp::PAYLOAD_TYPE::OPUS &&
+                              payload_type != rtp::PAYLOAD_TYPE::RTX &&
++                             payload_type != rtp::AV1_RTX &&
+                              payload_type != rtp::PAYLOAD_TYPE::RS_FEC &&
+                              payload_type != rtp::PAYLOAD_TYPE::DATA &&
+                              payload_type != rtp::PAYLOAD_TYPE::KCP)) {
+@@ -1936,6 +2147,7 @@ uint8_t IceTransport::CheckIsRtpPacket(const char* buffer, size_t size) {
+   if (payload_type == rtp::PAYLOAD_TYPE::H264 ||
+       payload_type == rtp::H265 || payload_type == rtp::H265_RTX ||
+       payload_type == rtp::PAYLOAD_TYPE::AV1 ||
++      payload_type == rtp::AV1_RTX ||
+       payload_type == rtp::PAYLOAD_TYPE::OPUS ||
+       payload_type == rtp::PAYLOAD_TYPE::RTX ||
+       payload_type == rtp::PAYLOAD_TYPE::RS_FEC ||
+@@ -1984,7 +2196,8 @@ uint8_t IceTransport::CheckIsVideoPacket(const char* buffer, size_t size) {
+   if (rtp::PAYLOAD_TYPE::H264 == pt || (rtp::PAYLOAD_TYPE::H264 - 1) == pt ||
+       rtp::PAYLOAD_TYPE::RS_FEC == pt || rtp::PAYLOAD_TYPE::AV1 == pt ||
+       pt == rtp::H265 || pt == rtp::H265 - 1 || pt == rtp::H265_RTX ||
+-      (rtp::PAYLOAD_TYPE::AV1 - 1) == pt || rtp::PAYLOAD_TYPE::RTX == pt) {
++      pt == rtp::AV1_RTX || (rtp::PAYLOAD_TYPE::AV1 - 1) == pt ||
++      rtp::PAYLOAD_TYPE::RTX == pt) {
+     return pt;
+   } else {
+     return 0;
 diff --git a/src/transport/ice_transport.h b/src/transport/ice_transport.h
 index 4bec06a..e33e0a2 100644
 --- a/src/transport/ice_transport.h

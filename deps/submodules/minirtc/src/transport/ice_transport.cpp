@@ -1391,6 +1391,7 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
   for (size_t i = 1; i < ordered_payloads.size(); ++i)
     video_capabilities += " " + std::to_string(ordered_payloads[i]);
   video_capabilities += " " + std::to_string(rtp::RTX) + " 122";
+  if (offer_av1) video_capabilities += " " + std::to_string(rtp::AV1_RTX);
   if (offer_hevc) video_capabilities += " " + std::to_string(rtp::H265_RTX);
   const std::string audio_capabilities = "UDP/TLS/RTP/SAVPF 111";
   const std::string data_capabilities = "UDP/TLS/RTP/SAVPF 120 121";
@@ -1406,7 +1407,7 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
       BuildVideoTransportAttributes(rtp::H264, true, true, true, true);
   if (offer_av1)
     video_ssrc_lines +=
-        BuildVideoTransportAttributes(rtp::AV1, false, true, true, false);
+        BuildVideoTransportAttributes(rtp::AV1, true, true, true, false);
   if (offer_hevc) {
     video_ssrc_lines += BuildVideoTransportAttributes(rtp::H265, true, true, true, false);
     if (prefered_video_payload_type_ == rtp::H265)
@@ -2132,6 +2133,7 @@ uint8_t IceTransport::CheckIsRtpPacket(const char* buffer, size_t size) {
                              payload_type != rtp::PAYLOAD_TYPE::AV1 &&
                              payload_type != rtp::PAYLOAD_TYPE::OPUS &&
                              payload_type != rtp::PAYLOAD_TYPE::RTX &&
+                             payload_type != rtp::AV1_RTX &&
                              payload_type != rtp::PAYLOAD_TYPE::RS_FEC &&
                              payload_type != rtp::PAYLOAD_TYPE::DATA &&
                              payload_type != rtp::PAYLOAD_TYPE::KCP)) {
@@ -2145,6 +2147,7 @@ uint8_t IceTransport::CheckIsRtpPacket(const char* buffer, size_t size) {
   if (payload_type == rtp::PAYLOAD_TYPE::H264 ||
       payload_type == rtp::H265 || payload_type == rtp::H265_RTX ||
       payload_type == rtp::PAYLOAD_TYPE::AV1 ||
+      payload_type == rtp::AV1_RTX ||
       payload_type == rtp::PAYLOAD_TYPE::OPUS ||
       payload_type == rtp::PAYLOAD_TYPE::RTX ||
       payload_type == rtp::PAYLOAD_TYPE::RS_FEC ||
@@ -2193,7 +2196,8 @@ uint8_t IceTransport::CheckIsVideoPacket(const char* buffer, size_t size) {
   if (rtp::PAYLOAD_TYPE::H264 == pt || (rtp::PAYLOAD_TYPE::H264 - 1) == pt ||
       rtp::PAYLOAD_TYPE::RS_FEC == pt || rtp::PAYLOAD_TYPE::AV1 == pt ||
       pt == rtp::H265 || pt == rtp::H265 - 1 || pt == rtp::H265_RTX ||
-      (rtp::PAYLOAD_TYPE::AV1 - 1) == pt || rtp::PAYLOAD_TYPE::RTX == pt) {
+      pt == rtp::AV1_RTX || (rtp::PAYLOAD_TYPE::AV1 - 1) == pt ||
+      rtp::PAYLOAD_TYPE::RTX == pt) {
     return pt;
   } else {
     return 0;
