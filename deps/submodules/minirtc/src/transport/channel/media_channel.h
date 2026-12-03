@@ -45,8 +45,6 @@ class MediaChannel {
   virtual void SetFecEnabled(bool enabled) {}
   // Invoked on the serialized pacer queue after initialization.
   virtual void SetFecProtection(const FecProtectionConfig& config) {}
-  // Adapt RTP payload sizing when ICE selects or leaves a TURN relay path.
-  virtual void SetRelayPath(bool relay) {}
 
   virtual void SetSendPaused(bool paused) {}
 

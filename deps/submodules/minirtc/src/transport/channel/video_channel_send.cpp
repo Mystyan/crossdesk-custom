@@ -127,7 +127,6 @@ void VideoChannelSend::Initialize(rtp::PAYLOAD_TYPE payload_type,
       });
   rtp_packetizer_ = RtpPacketizer::Create(payload_type, ssrc_);
   if (fec_enabled_ && rtx_enabled_) rtp_packetizer_->SetMaxPayloadSize(1100);
-  ApplyPayloadSize();
   padding_packetizer_ = RtpPacketizer::Create(
       payload_type, rtx_enabled_ ? rtx_ssrc_ : ssrc_);
   rtp_packetizer_->SetAbsoluteSendTimeExtensionId(
@@ -145,24 +144,6 @@ void VideoChannelSend::SetAbsoluteSendTimeExtensionId(
   }
   if (padding_packetizer_) {
     padding_packetizer_->SetAbsoluteSendTimeExtensionId(extension_id);
-  }
-}
-
-void VideoChannelSend::SetRelayPath(bool relay) {
-  relay_path_ = relay;
-  ApplyPayloadSize();
-}
-
-void VideoChannelSend::ApplyPayloadSize() {
-  if (!rtp_packetizer_) return;
-  // Cellular TURN paths can have a smaller path MTU. Keeping each RTP
-  // datagram under the carrier MTU avoids fragment loss that otherwise
-  // prevents a receiver from obtaining its first decodable frame.
-  if (relay_path_) {
-    rtp_packetizer_->SetMaxPayloadSize(1000);
-  } else {
-    rtp_packetizer_->SetMaxPayloadSize(fec_enabled_ && rtx_enabled_ ? 1100
-                                                                   : MAX_NALU_LEN);
   }
 }
 

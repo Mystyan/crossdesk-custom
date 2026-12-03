@@ -563,10 +563,6 @@ uint32_t IceTransportController::AddVideoSendChannel(
     }
     context->ssrc = context->transceiver->GetSsrc();
     context->rtx_ssrc = context->transceiver->GetRtxSsrc();
-    // A channel created after ICE selected a relay route never sees a
-    // SetRelayPath transition, so seed it with the current path state.
-    context->transceiver->SetRelayPath(relay_path_state_.load(
-                                           std::memory_order_acquire) == 1);
   }
   return context->transceiver ? context->transceiver->GetSsrc() : 0;
 }
@@ -2587,28 +2583,7 @@ void IceTransportController::UpdateNetworkAvaliablity(bool network_available) {
 }
 
 void IceTransportController::SetRelayPath(bool relay_path) {
-  const int next_state = relay_path ? 1 : 0;
-  const bool changed =
-      relay_path_state_.exchange(next_state, std::memory_order_acq_rel) !=
-      next_state;
-
-  {
-    std::shared_lock lock(stream_senders_mutex_);
-    for (const auto& [_, context] : stream_senders_) {
-      if (context && context->type == StreamType::kVideo &&
-          context->transceiver) {
-        context->transceiver->SetRelayPath(relay_path);
-      }
-    }
-  }
-
-  if (relay_path && changed) {
-    // The relay route usually carries a smaller path MTU, so the sender just
-    // reduced its RTP payload size. Request a fresh key frame to let the
-    // receiver start decoding again with the new packetization.
-    FullIntraRequestAllVideoStreams();
-  }
-
+  relay_path_state_.store(relay_path ? 1 : 0);
   if (!task_queue_cc_ || !controller_) return;
 
   // Queue the reset while holding the adapter lock, before any packet on the
