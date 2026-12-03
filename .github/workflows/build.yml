@@ -331,11 +331,18 @@ jobs:
           for name in MACOS_APP_CERTIFICATE_P12_BASE64 MACOS_INSTALLER_CERTIFICATE_P12_BASE64 \
             MACOS_P12_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing required Actions secret: ${name}"
+              echo "::warning::Missing optional Actions secret: ${name}"
               missing=1
             fi
           done
-          exit "$missing"
+          if (( missing )); then
+            # Do not let an expired/removed Apple credential block Windows,
+            # Android, Linux and iOS clients from receiving a release. The
+            # package step produces an unsigned macOS artifact when signing is
+            # disabled; a later tag build with restored secrets signs it.
+            echo "MACOS_SIGNING_REQUIRED=false" >> "$GITHUB_ENV"
+            echo "::warning::macOS signing secrets are incomplete; building unsigned packages"
+          fi
 
       - name: Select Xcode 26.6
         shell: bash
