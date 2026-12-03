@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 #include <utility>
 
@@ -439,6 +440,8 @@ bool SignalNegotiation::CompleteLogin(websocketpp::connection_hdl hdl,
       return false;
     }
 
+    const auto superseded_handle =
+        transmission_manager_->GetWsHandle(ret_host_id);
     if (!transmission_manager_->BindUserToWsHandle(ret_host_id, hdl,
           verified_login_key.empty() ? "" : ret_host_id)) {
       // Only remove credentials created by this request; an existing device
@@ -506,6 +509,41 @@ bool SignalNegotiation::CompleteLogin(websocketpp::connection_hdl hdl,
     AddLoginCapabilities(hdl, j, message);
     AddLoginIceConfig(message, j, ret_host_id);
     send_msg_(hdl, message);
+    // A persistent device owns one signaling route. Closing the superseded
+    // socket makes the transfer deterministic: its late offer/leave frames
+    // cannot race the new session, and its close handler runs normal cleanup.
+    // Temporary controllers (web-/cli-) may legitimately share an identity,
+    // and C- controllers can hold several sessions, so they are left alone.
+    std::owner_less<websocketpp::connection_hdl> less;
+    const bool same_socket =
+        !less(superseded_handle, hdl) && !less(hdl, superseded_handle);
+    if (!superseded_handle.expired() && !same_socket &&
+        ret_host_id.rfind("C-", 0) != 0 && !IsTemporaryControllerId(ret_host_id)) {
+      // A guest join that reached the previous socket just before this login
+      // would otherwise be lost: replay it on the new route with refreshed ICE
+      // credentials. A confirmed delivery is not repeated.
+      size_t replayed = 0;
+      for (auto& entry : deliveries_) {
+        auto& delivery = entry.second;
+        if (delivery.host_message.is_null() ||
+            delivery.status == Delivery::Status::Received ||
+            delivery.status == Delivery::Status::TimedOut ||
+            less(delivery.host, superseded_handle) ||
+            less(superseded_handle, delivery.host))
+          continue;
+        delivery.host = hdl;
+        AddConnectionIceConfig(delivery.host_message, ret_host_id);
+        send_msg_(hdl, delivery.host_message);
+        ++replayed;
+      }
+      if (replayed)
+        LOG_INFO("Replayed {} pending join request(s) to reconnected host [{}]",
+                 replayed, ret_host_id);
+      if (close_handle_) {
+        LOG_INFO("Closing superseded signaling connection for [{}]", ret_host_id);
+        close_handle_(superseded_handle, "Session replaced by a newer login");
+      }
+    }
   } else {
     const auto device_id = host_id.substr(2);
     const auto key = device_db_manager_->ReadLoginPublicKey(device_id);
@@ -822,15 +860,20 @@ bool SignalNegotiation::join_transmission(websocketpp::connection_hdl hdl,
                         {"status", "success"}};
 
         deliveries_.erase(key);
+        std::string delivery_id;
         if (!request_id.empty()) {
-          const auto id = std::to_string(++delivery_sequence_);
-          deliveries_.emplace(key, Delivery{hdl, host_hdl, request_id, id,
-                                             std::chrono::steady_clock::now()});
-          message["delivery_id"] = id;
+          delivery_id = std::to_string(++delivery_sequence_);
+          message["delivery_id"] = delivery_id;
         }
         if (!generation.empty()) message["route_generation"] = generation;
         if (recovery_) recovery_->Issue(transmission_id, host_id, user_id, hdl);
         AddConnectionIceConfig(message, host_id);
+        if (!request_id.empty()) {
+          Delivery delivery{hdl, host_hdl, request_id, delivery_id,
+                            std::chrono::steady_clock::now()};
+          delivery.host_message = message;
+          deliveries_.emplace(key, std::move(delivery));
+        }
         send_msg_(host_hdl, message);
       });
 

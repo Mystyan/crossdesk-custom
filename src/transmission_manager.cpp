@@ -290,8 +290,17 @@ bool TransmissionManager::BindUserToWsHandle(const std::string& user_id,
     return false;  // A socket must not orphan its previous identity.
   if (user_id.rfind("C-", 0) == 0) {
     // Controllers may share an ID while controlling different devices. A new
-    // passwordless login must not replace an existing connection's route.
-    user_id_ws_hdl_list_.emplace(user_id, hdl);
+    // passwordless login must not replace a live connection's route, but a
+    // socket that already died must not keep the route either: otherwise the
+    // reconnected controller receives no sessions until the dead handle is
+    // reaped.
+    auto existing_route = user_id_ws_hdl_list_.find(user_id);
+    if (existing_route == user_id_ws_hdl_list_.end() ||
+        existing_route->second.expired()) {
+      user_id_ws_hdl_list_[user_id] = hdl;
+    } else {
+      user_id_ws_hdl_list_.emplace(user_id, hdl);
+    }
   } else {
     user_id_ws_hdl_list_[user_id] = hdl;
   }

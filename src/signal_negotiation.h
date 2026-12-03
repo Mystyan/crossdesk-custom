@@ -47,6 +47,16 @@ class SignalNegotiation {
     send_msg_ = send_msg;
   }
 
+  // Close a superseded signaling socket after a device logs in again. Without
+  // this, the old connection can keep sending offers/leaves for the same
+  // device and race the new session (the server rejects them, but the client
+  // has already lost the response).
+  void SetCloseHandleCallback(
+      std::function<void(websocketpp::connection_hdl, const std::string&)>
+          close_handle) {
+    close_handle_ = std::move(close_handle);
+  }
+
   // Returns true for synchronous success. With a dispatcher, success is
   // reported by on_login after binding, never when work is merely queued.
   bool login_user(websocketpp::connection_hdl hdl, const json& j,
@@ -138,6 +148,8 @@ class SignalNegotiation {
   std::chrono::steady_clock::time_point next_login_challenge_cleanup_{};
   CredentialWorkLimiter key_login_limiter_{DeviceAuthLimiter::Clock::now, 120};
   std::function<void(websocketpp::connection_hdl, json)> send_msg_;
+  std::function<void(websocketpp::connection_hdl, const std::string&)>
+      close_handle_;
   std::mutex password_change_mutex_;
   std::unordered_map<std::string, PasswordChangeResult>
       password_change_results_;
@@ -149,6 +161,10 @@ class SignalNegotiation {
     enum class Status { Waiting, Checking, Received, TimedOut };
     Status status = Status::Waiting;
     bool first_frame = false;
+    // Exact host-bound join notification. A host that reconnects while the
+    // request is still pending receives it again on the new socket instead of
+    // waiting for the guest to time out and retry.
+    json host_message;
   };
   using DeliveryKey = std::pair<std::string, std::string>;  // transmission, guest ID
   std::map<DeliveryKey, Delivery> deliveries_;  // Application worker only.

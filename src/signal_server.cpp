@@ -17,7 +17,11 @@
 
 namespace {
 
-constexpr int kDefaultTurnCredentialTtlSeconds = 3600;
+// Per-connection credentials must outlive long remote-desktop sessions: a
+// relay allocation refreshes with the same username/password, so a 1 h TTL
+// silently drops TURN media after the first hour. The username still embeds a
+// random per-connection id, so a day-long lifetime stays scoped and auditable.
+constexpr int kDefaultTurnCredentialTtlSeconds = 86400;
 constexpr auto kDiagnosticInterval = std::chrono::seconds(60);
 constexpr auto kDiagnosticWarningInterval = std::chrono::seconds(30);
 
@@ -223,6 +227,11 @@ SignalServer::SignalServer(uint16_t port, std::string certs_dir,
   signal_negotiation_->SetSendMsgCallback(std::bind(&SignalServer::SendMsg,
                                                     this, std::placeholders::_1,
                                                     std::placeholders::_2));
+  signal_negotiation_->SetCloseHandleCallback(
+      [this](websocketpp::connection_hdl hdl, const std::string& reason) {
+        CloseConnection(hdl, reason.c_str(),
+                        websocketpp::close::status::going_away);
+      });
   presence_manager_ = std::make_unique<PresenceManager>();
   presence_manager_->SetSendMsgCallback(std::bind(&SignalServer::SendMsg, this,
                                                   std::placeholders::_1,
