@@ -91,11 +91,8 @@ final class NativeSession implements AutoCloseable {
     }};
     // Coalesce the network transition burst (onLost + onAvailable) into one
     // rebuild after the route settles instead of restarting the session twice.
-    private final Runnable networkReconnect = () -> execute(() -> {
-        if (closed || handle == 0 || remote.isEmpty() || !connected) return;
-        if (!hasUsableNetwork()) return;
-        reconnect();
-    });
+    // Assigned after the constructor fields so it may reference `remote`.
+    private final Runnable networkReconnect;
     private final Runnable timeout;
     // Best-effort codec redundancy: the first connection uses the best codec
     // (hardware H.265/AV1). If no video frame arrives, reconnect once with
@@ -127,6 +124,11 @@ final class NativeSession implements AutoCloseable {
         // 0 = highest common codec, 1 = H.264, 2 = H.265, 3 = AV1.
         codecMode = this.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getInt("videoCodecMode", 0);
+        networkReconnect = () -> execute(() -> {
+            if (closed || handle == 0 || remote.isEmpty() || !connected) return;
+            if (!hasUsableNetwork()) return;
+            reconnect();
+        });
     }
     void start() {
         if (started || closed) return;
