@@ -2408,7 +2408,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
     std::memcpy(props->remote_password_, password.data(), password.size());
     props->remember_password_ = remember;
-    props->rejoin_ = true;
+    props->rejoin_.store(true);
     need_to_rejoin_ = true;
   });
   main->on_open_permissions([this, main] {

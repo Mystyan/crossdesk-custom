@@ -150,7 +150,13 @@ struct RemoteSession {
   std::atomic<bool> was_connected_{false};
   // Transport callbacks publish changes; the UI thread persists history.
   std::atomic<bool> recent_connection_dirty_{false};
-  bool rejoin_ = false;
+  // Read by the UI tick and written by transport/signaling callbacks.
+  std::atomic<bool> rejoin_{false};
+  // Automatic media recovery after a transient transport loss. A fresh peer
+  // re-fetches the server-issued ICE configuration, so relay-only sessions can
+  // move back to direct media after a network change.
+  std::atomic<int> auto_rejoin_attempts_{0};
+  std::atomic<int64_t> auto_rejoin_not_before_ms_{0};
   bool net_traffic_stats_button_pressed_ = false;
   bool enable_mouse_control_ = true;
   bool mouse_controller_is_started_ = false;

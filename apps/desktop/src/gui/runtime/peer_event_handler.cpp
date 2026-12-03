@@ -37,6 +37,12 @@
 namespace crossdesk {
 namespace {
 
+int64_t SteadyNowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 #if defined(_WIN32)
 constexpr HostPlatform kClientPlatform = HostPlatform::Windows;
 #elif defined(__APPLE__)
@@ -293,9 +299,10 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       const bool media_down =
           media_status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
           media_status == MiniRtcConnectionStatus::MiniRtcConnectionFailed;
-      if (props->was_connected_ && !props->connection_established_ &&
-          media_down && !props->closing_ && !props->rejoin_) {
-        props->rejoin_ = true;
+      if (props->was_connected_.load() && !props->connection_established_ &&
+          media_down && !props->closing_.load() &&
+          !props->rejoin_.load()) {
+        props->rejoin_.store(true);
         runtime->need_to_rejoin_ = true;
         LOG_INFO("Signaling restored; rejoining peer [{}]",
                  props->remote_id_);
@@ -389,6 +396,30 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
   if (props) {
     runtime->is_client_mode_ = true;
     props->connection_status_.store(status);
+    if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      props->auto_rejoin_attempts_.store(0);
+      props->auto_rejoin_not_before_ms_.store(0);
+    } else if ((status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+                status == MiniRtcConnectionStatus::MiniRtcConnectionFailed) &&
+               props->was_connected_.load() && !props->closing_.load() &&
+               !props->rejoin_.load() &&
+               props->auto_rejoin_attempts_.load() < 10) {
+      // The signaling WebSocket reconnects on its own. Rebuild the media peer
+      // as well: a network switch or a host restart invalidates the selected
+      // ICE pair even when signaling stayed up. Bounded exponential backoff
+      // prevents a reconnect storm after a rejected credential or a powered
+      // off host; Connected resets the ladder.
+      const int attempt = props->auto_rejoin_attempts_.fetch_add(1) + 1;
+      const int64_t delay_ms =
+          std::min<int64_t>(1000LL << std::min(attempt - 1, 5), 30000);
+      props->auto_rejoin_not_before_ms_.store(SteadyNowMs() + delay_ms);
+      props->rejoin_.store(true);
+      runtime->need_to_rejoin_ = true;
+      LOG_INFO(
+          "Media transport lost; scheduling automatic rejoin [{}] "
+          "attempt={} delay_ms={}",
+          remote_id, attempt, delay_ms);
+    }
     if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnecting && status != MiniRtcConnectionStatus::MiniRtcConnectionGathering)
       props->connection_auth_.Complete();
 

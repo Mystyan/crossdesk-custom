@@ -95,12 +95,21 @@ void GuiRuntime::HandleConnectionStatusChange() {
 
 void GuiRuntime::HandlePendingRejoins() {
   need_to_rejoin_ = false;
+  const int64_t now_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count();
   std::vector<std::shared_ptr<RemoteSession>> pending;
   {
     std::shared_lock lock(remote_sessions_mutex_);
     for (const auto& [_, props] : remote_sessions_) {
-      if (props && props->rejoin_ && !props->closing_)
-        pending.push_back(props);
+      if (!props || !props->rejoin_.load() || props->closing_.load()) continue;
+      if (now_ms < props->auto_rejoin_not_before_ms_.load()) {
+        // Keep the one-second UI tick alive until the backoff expires.
+        need_to_rejoin_ = true;
+        continue;
+      }
+      pending.push_back(props);
     }
   }
   for (const auto& props : pending) {
@@ -108,14 +117,26 @@ void GuiRuntime::HandlePendingRejoins() {
     // report its result even when this device is absent from the presence
     // cache (for example, a newly added DeskHub device). A failed presence
     // probe has no auth callback and would leave the prompt validating forever.
-    ConnectTo(props->remote_id_, props->remote_password_,
-              props->remember_password_, true, props->wall_managed_.load());
+    props->rejoin_.store(false);
+    const int result =
+        ConnectTo(props->remote_id_, props->remote_password_,
+                  props->remember_password_, true, props->wall_managed_.load());
+    if (result != 0 && !props->closing_.load()) {
+      // ConnectTo can fail before a peer exists (server switch, no endpoint).
+      // Retry with the same bounded ladder instead of silently giving up.
+      props->rejoin_.store(true);
+      const int attempt = props->auto_rejoin_attempts_.fetch_add(1) + 1;
+      const int64_t delay_ms =
+          std::min<int64_t>(1000LL << std::min(attempt - 1, 5), 30000);
+      props->auto_rejoin_not_before_ms_.store(now_ms + delay_ms);
+      need_to_rejoin_ = true;
+    }
   }
 }
 
 void GuiRuntime::CancelPendingConnection(const std::string& remote_id) {
   pending_reconnects_.erase(remote_id);
-  if (auto props = FindRemoteSession(remote_id)) props->rejoin_ = false;
+  if (auto props = FindRemoteSession(remote_id)) props->rejoin_.store(false);
   std::lock_guard lock(pending_presence_probe_mutex_);
   if (pending_presence_remote_id_ != remote_id) return;
   pending_presence_probe_ = false;
@@ -664,7 +685,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
       current && current->connection_auth_.Get().retry_after > 0) {
     if (!background) connection_dialog_target_ = remote_id;
     if (!background) show_connection_status_window_ = true;
-    current->rejoin_ = false;
+    current->rejoin_.store(false);
     return 0;
   }
   if (session_cleanup_tasks_.count(remote_id)) {
@@ -823,7 +844,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
 
     // Ask locally before Join; an empty-password round trip is no longer needed.
     if (!props->connection_auth_.Begin(props->remote_password_)) {
-      props->rejoin_ = false;
+      props->rejoin_.store(false);
       return 0;
     }
     props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
@@ -831,9 +852,9 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     if (props->peer_) {
       ret = MiniRtcJoinConnection(props->peer_, remote_id_with_pwd.c_str());
       if (0 == ret) {
-        props->rejoin_ = false;
+        props->rejoin_.store(false);
       } else {
-        props->rejoin_ = true;
+        props->rejoin_.store(true);
         need_to_rejoin_ = true;
       }
     }
