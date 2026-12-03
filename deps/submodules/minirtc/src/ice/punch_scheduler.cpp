@@ -13,9 +13,11 @@ PunchMapping ClassifyPunchMapping(const PunchMappingSnapshot& s, uint64_t gen,
                                   int64_t now, uint32_t age) {
   if (!s.socket || !gen || s.generation != gen || !s.local_port ||
       !ValidIpv4(s.local_ip) || s.component != 1 || s.foundation.empty() ||
-      s.samples.size() < 2 || s.samples.size() > 32)
+      s.samples.empty() || s.samples.size() > 32)
     return PunchMapping::Unknown;
-  std::set<std::string> servers;
+  // Distinct destinations, not just distinct IPs: two STUN ports on the same
+  // host still reveal whether the mapping depends on the destination.
+  std::set<std::pair<std::string, uint16_t>> servers;
   std::set<uint16_t> ports;
   std::string ip;
   for (const auto& sample : s.samples) {
@@ -26,10 +28,18 @@ PunchMapping ClassifyPunchMapping(const PunchMappingSnapshot& s, uint64_t gen,
       return PunchMapping::Unknown;
     if (!ip.empty() && ip != sample.mapped_ip) return PunchMapping::Unknown;
     ip = sample.mapped_ip;
-    servers.insert(sample.server_ip);
+    servers.emplace(sample.server_ip, sample.server_port);
     ports.insert(sample.mapped_port);
   }
-  if (servers.size() < 2) return PunchMapping::Unknown;
+  if (servers.size() < 2) {
+    // A single destination cannot prove endpoint independence. A preserved
+    // port behaves like a stable mapping; anything else keeps the wide pool
+    // role so a stable peer can still act as the anchor.
+    if (ip.empty()) return PunchMapping::Unknown;
+    return s.samples.front().mapped_port == s.local_port
+               ? PunchMapping::StableObserved
+               : PunchMapping::DependentObserved;
+  }
   return ports.size() == 1 ? PunchMapping::StableObserved
                            : PunchMapping::DependentObserved;
 }

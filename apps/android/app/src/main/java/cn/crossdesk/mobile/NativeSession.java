@@ -59,7 +59,7 @@ final class NativeSession implements AutoCloseable {
     private boolean remoteUnresponsive;
     private volatile int codecMode;
     private volatile boolean codecFallbackTried;
-    private volatile long lastNetworkChangeAt;
+    private int mediaRecoveryAttempts;
     private boolean ticksStarted;
     private String controllerIdentity = "";
     private volatile long connectedAt, lastVideoFrameAt, lastAudioAt;
@@ -89,6 +89,13 @@ final class NativeSession implements AutoCloseable {
         listener.statistics(networkStatistics.snapshot(RemoteNetworkStatistics.now()));
         if(!closed)main.postDelayed(this,1000);
     }};
+    // Coalesce the network transition burst (onLost + onAvailable) into one
+    // rebuild after the route settles instead of restarting the session twice.
+    private final Runnable networkReconnect = () -> execute(() -> {
+        if (closed || handle == 0 || remote.isEmpty() || !connected) return;
+        if (!hasUsableNetwork()) return;
+        reconnect();
+    });
     private final Runnable timeout;
     // Best-effort codec redundancy: the first connection uses the best codec
     // (hardware H.265/AV1). If no video frame arrives, reconnect once with
@@ -215,9 +222,20 @@ final class NativeSession implements AutoCloseable {
         joining = true;
         if (!nConnect(handle, deviceId, remote, password, expectedKey, savedCredential, codecMode)) fail(L10n.tr("无法发起远程连接"));
     }
+    private boolean hasUsableNetwork() {
+        android.net.ConnectivityManager manager =
+                (android.net.ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (manager == null) return true;
+        android.net.Network network = manager.getActiveNetwork();
+        if (network == null) return false;
+        android.net.NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+        return capabilities != null &&
+                capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
     private void reconnect() {
         connected = false; joining = false; started = false;
         main.removeCallbacks(timeout);
+        main.removeCallbacks(networkReconnect);
         main.removeCallbacks(videoWatchdog);
         if (audio != null) { audio.close(); audio = null; }
         if (handle != 0) { nDestroy(handle); handle = 0; }
@@ -230,13 +248,13 @@ final class NativeSession implements AutoCloseable {
         reconnect();
     }
     void onNetworkChanged() {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (now - lastNetworkChangeAt < 2000) return;
-        lastNetworkChangeAt = now;
-        execute(() -> {
-            if (closed || handle == 0 || remote.isEmpty() || !connected) return;
-            reconnect();
-        });
+        if (closed) return;
+        // While connecting, only probe the signaling path; rebuilding now
+        // would race the in-flight join. Once media is up, wait for the route
+        // to stabilize and rebuild exactly once.
+        if (!connected) { verifySignaling(); return; }
+        main.removeCallbacks(networkReconnect);
+        main.postDelayed(networkReconnect, 5000);
     }
     // Called on arbitrary native callback threads; borrowed payloads were copied by JNI.
     @SuppressWarnings("unused") private void onNativeEvent(int type, byte[] bytes) {
@@ -283,7 +301,8 @@ final class NativeSession implements AutoCloseable {
                     if (status == 1) {
                         if (connected) return; // Repeated transport readiness is the same desktop session.
                         verifiedKey = detail;
-                        connected = true; main.removeCallbacks(timeout);
+                        connected = true; mediaRecoveryAttempts = 0;
+                        main.removeCallbacks(timeout);
                         connectedAt = android.os.SystemClock.elapsedRealtime();
                         lastVideoFrameAt = 0; lastAudioAt = 0;
                         main.removeCallbacks(videoWatchdog);
@@ -294,6 +313,17 @@ final class NativeSession implements AutoCloseable {
                         ui(() -> { listener.connected(); if(!closed&&!ticksStarted){ticksStarted=true;statisticsTick.run();fileTick.run();} });
                     } else if (status == 0 || status == 2) ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
                     else if (status == 6) ui(() -> { listener.passwordRejected(); close(); });
+                    else if ((status == 3 || status == 4) && connected && !direct &&
+                             mediaRecoveryAttempts < 2) {
+                        // A network switch commonly kills the selected ICE pair
+                        // before the OS reports the new route. Rebuild once or
+                        // twice with fresh server-issued ICE instead of ending
+                        // the session on the first media failure.
+                        connected = false;
+                        mediaRecoveryAttempts++;
+                        ui(() -> listener.status(L10n.tr("正在重新连接…")));
+                        execute(NativeSession.this::reconnect);
+                    }
                     else {
                         String[] reasons = {"", "", "", L10n.tr("连接已断开"), L10n.tr("连接失败"), L10n.tr("远端已关闭连接"),
                                 L10n.tr("远端密码错误"), L10n.tr("找不到该设备 ID"), L10n.tr("远端当前不可用")};
@@ -481,7 +511,8 @@ final class NativeSession implements AutoCloseable {
     }
     @Override public void close() {
         if (closed) return;
-        closed = true; main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);main.removeCallbacks(fileTick);
+        closed = true; main.removeCallbacks(timeout);main.removeCallbacks(networkReconnect);
+        main.removeCallbacks(statisticsTick);main.removeCallbacks(fileTick);
         RTC.execute(() -> {
             main.removeCallbacks(timeout);
             if (audio != null) { audio.close(); audio = null; }

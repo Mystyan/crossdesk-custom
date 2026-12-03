@@ -583,11 +583,15 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
   LOG_INFO("ICE gathering done: host={} srflx={} relay={}", host_count,
            srflx_count, relay_count);
 
-  // STUN/UPnP/TURN already produced a reachable public or relayed candidate.
-  // Otherwise try NAT-PMP/PCP on the host port before closing gathering, so
-  // the mapped endpoint can still be signalled as a regular candidate.
+  // A STUN srflx candidate and a TURN relay are always present when those
+  // services are configured, but neither proves that the router will accept
+  // inbound packets. Try NAT-PMP/PCP in parallel as well, so a router mapping
+  // can still be signalled as a regular candidate for direct P2P.
+  const bool relay_only =
+      turn_mode_ == MiniRtcTurnMode::MiniRtcTurnForceUdp ||
+      turn_mode_ == MiniRtcTurnMode::MiniRtcTurnForceTcp;
   if (!direct_policy_.enabled() && use_trickle_ice_ &&
-      !nat_mapping_attempted_ && srflx_count == 0 && relay_count == 0 &&
+      !nat_mapping_attempted_ && !relay_only &&
       NatPortMapper::PlatformSupported()) {
     MaybeStartNatPortMapping(agent, stream_id);
     if (nat_mapping_pending_) {

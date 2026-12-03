@@ -284,6 +284,22 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       props->signal_connected_ = true;
       LOG_INFO("Connected to signal server");
       SendClientInfo(props->peer_, client_id);
+      // Signaling and media have independent lifetimes. If the media session
+      // died while signaling was reconnecting, join again automatically; a
+      // healthy or still-negotiating session is left untouched.
+      const auto media_status = props->connection_status_.load();
+      // Closed means the far side intentionally left; only recover transport
+      // failures and transient disconnects.
+      const bool media_down =
+          media_status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+          media_status == MiniRtcConnectionStatus::MiniRtcConnectionFailed;
+      if (props->was_connected_ && !props->connection_established_ &&
+          media_down && !props->closing_ && !props->rejoin_) {
+        props->rejoin_ = true;
+        runtime->need_to_rejoin_ = true;
+        LOG_INFO("Signaling restored; rejoining peer [{}]",
+                 props->remote_id_);
+      }
     } else if (MiniRtcSignalStatus::MiniRtcSignalFailed == status) {
       props->signal_connected_ = false;
     } else if (MiniRtcSignalStatus::MiniRtcSignalClosed == status) {

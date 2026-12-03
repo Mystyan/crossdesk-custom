@@ -144,6 +144,15 @@ installApp:
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "NoModify" 1
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "NoRepair" 1
     WriteRegStr HKCU "Software\${PRODUCT_NAME}" "InstallDir" "$INSTDIR"
+
+    ; Direct P2P media needs to accept inbound UDP. Without an explicit rule,
+    ; Windows Firewall drops the peer's connectivity checks, so every session
+    ; falls back to TURN. The rules are scoped to this installation's binaries.
+    DetailPrint "Adding Windows Firewall rules for direct P2P media"
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="CrossDesk P2P UDP"'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="CrossDesk P2P UDP" dir=in action=allow program="$INSTDIR\CrossDesk.exe" protocol=udp profile=any enable=yes'
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="CrossDesk Service P2P UDP"'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="CrossDesk Service P2P UDP" dir=in action=allow program="$INSTDIR\crossdesk_service.exe" protocol=udp profile=any enable=yes'
 SectionEnd
 
 Section -AdditionalIcons
@@ -185,6 +194,8 @@ uninstallApp:
         MessageBox MB_ICONEXCLAMATION|MB_OK "Could not remove CrossDesk auto-start. Remove any remaining CrossDesk Autostart tasks in Task Scheduler."
     ${EndIf}
     Call un.UnregisterInstalledService
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="CrossDesk P2P UDP"'
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="CrossDesk Service P2P UDP"'
     SetShellVarContext all
     IfFileExists "$APPDATA\CrossDeskUnattended" 0 keepMachineProfile
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Delete the machine device ID, saved password and trusted devices? Choose No to keep them for reinstallation." /SD IDNO IDNO keepMachineProfile

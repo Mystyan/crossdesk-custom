@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <cassert>
 #include <charconv>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -73,6 +75,49 @@ void PreferUnscopedLocalAddresses(NiceAgent* agent) {
   for (auto& address : addresses) nice_agent_add_local_address(agent, &address);
   LOG_INFO("ICE local address policy: excluded {} IPv6 link-local addresses; retained {} addresses",
            link_local_count, addresses.size());
+}
+
+// Optional operator-provided STUN endpoints used when the signaling list has
+// fewer than two. Empty/off keeps the client on the server-issued list only:
+// silently contacting third-party STUN servers is not an acceptable default.
+// Set MINIRTC_STUN_FALLBACK=host1[:port],host2[:port] to enable.
+std::vector<StunEndpoint> FallbackStunEndpoints() {
+  const char* raw = std::getenv("MINIRTC_STUN_FALLBACK");
+  std::string text = raw ? raw : "";
+  std::transform(text.begin(), text.end(), text.begin(),
+                 [](unsigned char c) {
+                   return static_cast<char>(std::tolower(c));
+                 });
+  if (text.empty() || text == "off" || text == "0" || text == "false")
+    return {};
+  std::vector<StunEndpoint> endpoints;
+  std::stringstream stream(text);
+  std::string item;
+  while (std::getline(stream, item, ',') && endpoints.size() < 4) {
+    const auto begin = item.find_first_not_of(" \t");
+    const auto end = item.find_last_not_of(" \t");
+    if (begin == std::string::npos) continue;
+    item = item.substr(begin, end - begin + 1);
+    std::string host = item;
+    uint16_t port = 3478;
+    const auto colon = item.rfind(':');
+    if (colon != std::string::npos) {
+      const std::string port_text = item.substr(colon + 1);
+      uint32_t parsed = 0;
+      const auto result =
+          std::from_chars(port_text.data(),
+                          port_text.data() + port_text.size(), parsed);
+      if (result.ec != std::errc{} ||
+          result.ptr != port_text.data() + port_text.size() || parsed == 0 ||
+          parsed > 65535)
+        continue;
+      host = item.substr(0, colon);
+      port = static_cast<uint16_t>(parsed);
+    }
+    if (host.empty() || host.size() > 255) continue;
+    endpoints.push_back({host, port});
+  }
+  return endpoints;
 }
 
 bool AddTurnRelay(NiceAgent* agent, guint stream_id, const std::string& address,
@@ -370,6 +415,24 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
     std::vector<StunEndpoint> stun_endpoints;
     for (const auto& server : ice_config_.servers) {
       if (!server.turn) stun_endpoints.push_back({server.host, server.port});
+    }
+    if (!direct_policy_.enabled() && !stun_endpoints.empty() &&
+        !IsTurnForced(turn_mode_) && stun_endpoints.size() < 2) {
+      const size_t configured = stun_endpoints.size();
+      for (const auto& fallback : FallbackStunEndpoints()) {
+        if (stun_endpoints.size() >= 8) break;
+        const bool duplicate = std::any_of(
+            stun_endpoints.begin(), stun_endpoints.end(),
+            [&](const StunEndpoint& endpoint) {
+              return endpoint.host == fallback.host &&
+                     endpoint.port == fallback.port;
+            });
+        if (!duplicate) stun_endpoints.push_back(fallback);
+      }
+      if (stun_endpoints.size() > configured) {
+        LOG_INFO("ICE STUN fallback added: configured={} total={}",
+                 configured, stun_endpoints.size());
+      }
     }
     if (!direct_policy_.enabled() && !stun_endpoints.empty() &&
         !IsTurnForced(turn_mode_)) {
@@ -967,7 +1030,12 @@ void IceAgent::OnStunMappingStatic(NiceAgent*, NiceCandidate* sample,
     }
     analysis = AnalyzeNatMappings(samples);
   }
-  if (self->punch_config_.enabled() && analysis.samples >= 2) {
+  // A single STUN response is still actionable: the punch classifier treats a
+  // preserved mapped port as a stable anchor and a rewritten port as a
+  // dependent peer. Trigger on the first sample so a host whose extra STUN
+  // endpoints are blocked can still upgrade to direct media instead of never
+  // starting the punch at all.
+  if (self->punch_config_.enabled() && analysis.samples >= 1) {
     self->DispatchIceCallback([self] {
       self->punch_mapping_updated_ = true;
       self->MaybeStartPunch();

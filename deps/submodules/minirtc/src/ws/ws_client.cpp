@@ -297,7 +297,10 @@ void WsClient::StartReconnectLocked(bool force) {
   if (!force) {
     const int attempt = std::min(reconnect_attempts_.load() + 1, 6);
     reconnect_attempts_ = attempt;
-    delay_seconds = std::max(retry_floor, std::min(1 << attempt, 60));
+    // Bound the base wait at 30 s: mobile routes and home NAT mappings come
+    // back well before the old 60 s cap, and a faster retry costs only one
+    // lightweight WebSocket handshake.
+    delay_seconds = std::max(retry_floor, std::min(1 << attempt, 30));
     LOG_INFO("Scheduling signaling reconnect: attempt={} base_seconds={}",
              attempt, delay_seconds);
   }

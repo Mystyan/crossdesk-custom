@@ -429,7 +429,9 @@ int PeerConnection::Init(PeerConnectionParams params) {
     } else if (WsStatus::WsTlsCertError == ws_status) {
       ws_status_ = WsStatus::WsTlsCertError;
       SetSignalStatus(MiniRtcSignalStatus::MiniRtcSignalTlsCertError);
-      ClearPeerConnections("signal TLS certificate error");
+      // Signaling TLS failures must not tear down an already negotiated media
+      // session. Its DTLS transport has its own authenticated fingerprint and
+      // keeps working while the signaling client retries the handshake.
       on_signal_status_(MiniRtcSignalStatus::MiniRtcSignalTlsCertError, user_id_.data(),
                         user_id_.size(), user_data_);
     }
@@ -1270,8 +1272,9 @@ bool PeerConnection::BuildConnectionInfo(const json& message,
     return false;
   }
   LOG_INFO(
-      "Using per-connection ICE configuration, endpoints [{}], expires [{}]",
-      config.servers.size(), config.expires_at);
+      "Using per-connection ICE configuration id=[{}], endpoints [{}], "
+      "expires [{}]",
+      config.id, config.servers.size(), config.expires_at);
   info.ice_config = std::move(config);
   return true;
 }

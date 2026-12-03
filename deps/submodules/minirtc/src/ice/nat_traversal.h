@@ -47,7 +47,12 @@ inline NatMappingAnalysis AnalyzeNatMappings(
           }),
       samples.end());
   result.samples = samples.size();
-  if (samples.size() < 2) return result;
+  if (samples.size() < 2) {
+    // One destination cannot prove endpoint independence, but it still feeds
+    // the conservative single-sample punch classification below.
+    if (samples.size() == 1) result.mapping = "single-sample";
+    return result;
+  }
   std::sort(samples.begin(), samples.end(), [](const auto& a, const auto& b) {
     return a.sequence < b.sequence;
   });
@@ -57,7 +62,8 @@ inline NatMappingAnalysis AnalyzeNatMappings(
     same_ip &= s.mapped_ip == first.mapped_ip;
     stable &=
         s.mapped_ip == first.mapped_ip && s.mapped_port == first.mapped_port;
-    different_servers |= s.server_ip != first.server_ip;
+    different_servers |= s.server_ip != first.server_ip ||
+                         s.server_port != first.server_port;
   }
   result.mapping =
       stable ? (different_servers ? "endpoint-independent"
