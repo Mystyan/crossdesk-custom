@@ -44,7 +44,9 @@ const DEFAULT_CONFIG = {
   heartbeatTimeoutMs: 10000,
   reconnectDelayMs: 2000,
   reconnectMaxDelayMs: 30000,
-  reconnectMaxAttempts: 8,
+  // 0 (default) retries for the lifetime of the page with a capped backoff.
+  // A positive value keeps the historical consecutive-attempt limit.
+  reconnectMaxAttempts: 0,
   connectionTimeoutMs: 20000,
   iceDisconnectedTimeoutMs: 5000,
   interactionGuardEnabled: true,
@@ -662,9 +664,12 @@ const RECONNECT_MAX_DELAY_MS = Math.max(
   RECONNECT_BASE_DELAY_MS,
   Number(CONFIG.reconnectMaxDelayMs) || 30000
 );
-const RECONNECT_MAX_ATTEMPTS = Number.isFinite(Number(CONFIG.reconnectMaxAttempts))
-  ? Math.max(1, Number(CONFIG.reconnectMaxAttempts))
-  : 8;
+const RECONNECT_MAX_ATTEMPTS = (() => {
+  const configured = Number(CONFIG.reconnectMaxAttempts);
+  return Number.isFinite(configured) && configured > 0
+    ? Math.max(1, configured)
+    : 0;
+})();
 const CONNECTION_TIMEOUT_MS = Math.max(
   1000,
   Number(CONFIG.connectionTimeoutMs) || 20000
@@ -1126,7 +1131,7 @@ function scheduleReconnect(reason = "unknown") {
 
   stopHeartbeat();
 
-  if (reconnectAttempt >= RECONNECT_MAX_ATTEMPTS) {
+  if (RECONNECT_MAX_ATTEMPTS > 0 && reconnectAttempt >= RECONNECT_MAX_ATTEMPTS) {
     setSignalingConnectionState(SignalingConnectionState.disconnected);
     return;
   }

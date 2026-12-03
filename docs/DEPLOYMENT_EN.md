@@ -126,7 +126,7 @@ Normally, configure only STUN in `iceServers`. The signaling service sends tempo
 | `heartbeatTimeoutMs` | `10000` | Heartbeat response timeout |
 | `reconnectDelayMs` | `2000` | Initial signaling retry delay, followed by exponential backoff |
 | `reconnectMaxDelayMs` | `30000` | Maximum signaling retry delay |
-| `reconnectMaxAttempts` | `8` | Consecutive signaling retry limit; resets when WebSocket opens |
+| `reconnectMaxAttempts` | `0` | Consecutive signaling retry limit; `0` retries indefinitely at the maximum backoff, a positive value keeps the bounded behavior |
 | `connectionTimeoutMs` | `20000` | Remote-session connection timeout |
 | `iceDisconnectedTimeoutMs` | `5000` | Recovery window after a transient ICE disconnection |
 | `interactionGuardEnabled` | `true` | Suppress default browser interactions in the selected scope |

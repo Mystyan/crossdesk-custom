@@ -126,7 +126,7 @@ manifest.json
 | `heartbeatTimeoutMs` | `10000` | 心跳响应超时 |
 | `reconnectDelayMs` | `2000` | 信令重连初始延迟，随后指数增加 |
 | `reconnectMaxDelayMs` | `30000` | 信令重连延迟上限 |
-| `reconnectMaxAttempts` | `8` | 连续信令重连尝试上限，WebSocket 打开后重置计数 |
+| `reconnectMaxAttempts` | `0` | 连续信令重连尝试上限；`0` 表示不设上限、按最大退避间隔持续重连，正数保留旧的有上限行为 |
 | `connectionTimeoutMs` | `20000` | 远程会话连接超时 |
 | `iceDisconnectedTimeoutMs` | `5000` | ICE 短暂断开后的恢复等待时间 |
 | `interactionGuardEnabled` | `true` | 是否拦截指定区域的浏览器默认交互 |
