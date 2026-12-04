@@ -202,7 +202,7 @@ final class AppUpdateInstaller {
         try {
             return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
         } catch (Exception error) {
-            return BuildConfig.VERSION_NAME;
+            return "";
         }
     }
 
