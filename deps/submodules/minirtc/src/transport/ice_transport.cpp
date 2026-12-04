@@ -1390,13 +1390,21 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
     if (!ContainsPayload(ordered_payloads, payload)) ordered_payloads.push_back(payload);
   if (ordered_payloads.empty()) ordered_payloads.push_back(rtp::H264);
 
+  // The fallback loop above can list a codec that the local preference did not
+  // select (for example, a host configured for H.264 still lists AV1 for a
+  // controller that prefers it). Listing it without its RTX mapping lets the
+  // answerer negotiate AV1, but the offerer then has no AV1 retransmission
+  // channel. Advertise RTX for every codec that actually appears in m=video.
+  const bool advertise_av1 = ContainsPayload(ordered_payloads, rtp::AV1);
+  const bool advertise_hevc = ContainsPayload(ordered_payloads, rtp::H265);
+
   std::string video_capabilities =
       "UDP/TLS/RTP/SAVPF " + std::to_string(ordered_payloads.front());
   for (size_t i = 1; i < ordered_payloads.size(); ++i)
     video_capabilities += " " + std::to_string(ordered_payloads[i]);
   video_capabilities += " " + std::to_string(rtp::RTX) + " 122";
-  if (offer_av1) video_capabilities += " " + std::to_string(rtp::AV1_RTX);
-  if (offer_hevc) video_capabilities += " " + std::to_string(rtp::H265_RTX);
+  if (advertise_av1) video_capabilities += " " + std::to_string(rtp::AV1_RTX);
+  if (advertise_hevc) video_capabilities += " " + std::to_string(rtp::H265_RTX);
   const std::string audio_capabilities = "UDP/TLS/RTP/SAVPF 111";
   const std::string data_capabilities = "UDP/TLS/RTP/SAVPF 120 121";
 
@@ -1409,10 +1417,10 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
       BuildLocalAbsoluteSendTimeExtmap({video_abs_send_time_ext_id_,
                                         video_abs_recv_time_ext_id_}) +
       BuildVideoTransportAttributes(rtp::H264, true, true, true, true);
-  if (offer_av1)
+  if (advertise_av1)
     video_ssrc_lines +=
         BuildVideoTransportAttributes(rtp::AV1, true, true, true, false);
-  if (offer_hevc) {
+  if (advertise_hevc) {
     video_ssrc_lines += BuildVideoTransportAttributes(rtp::H265, true, true, true, false);
     if (prefered_video_payload_type_ == rtp::H265)
       video_ssrc_lines += "a=x-minirtc-prefer-h265\n";

@@ -67,7 +67,12 @@ PunchConfig ReadPunchConfig(const std::function<std::string(const char*)>& get,
 }
 
 bool PunchPlatformSupported() {
-#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
+  // Android and HarmonyOS toolchains do not all define __linux__ even though
+  // the native transport is Linux-like. List them explicitly so mobile
+  // controllers advertise and honour the negotiated UDP punch instead of
+  // silently staying on TURN.
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__) || \
+    defined(__ANDROID__) || defined(__OHOS__)
   return true;
 #else
   return false;
