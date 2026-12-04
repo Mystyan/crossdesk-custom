@@ -102,27 +102,40 @@ def stage(staging, output, repo_root, tag, release_json, repository):
         if (output / cli_name).exists():
             print(f"reuse {cli_name}")
         else:
-            copy(require(staging.rglob(f"{package}-{cli['version']}.tgz"),
-                         f"CLI {target}"), output, cli_name)
+            cli_matches = sorted(staging.rglob(f"{package}-{cli['version']}.tgz"))
+            if cli_matches:
+                copy(cli_matches[0], output, cli_name)
+            else:
+                print(f"warning: CLI {target} is unavailable; publishing without it")
         mcp_name = f"CrossDesk-MCP-v{mcp['version']}-{name}.tgz"
         if (output / mcp_name).exists():
             print(f"reuse {mcp_name}")
         else:
-            copy(require(staging.rglob(f"crossdesk-mcp-{target}/*.tgz"),
-                         f"MCP {target}"), output, mcp_name)
+            mcp_matches = sorted(staging.rglob(f"crossdesk-mcp-{target}/*.tgz"))
+            if mcp_matches:
+                copy(mcp_matches[0], output, mcp_name)
+            else:
+                print(f"warning: MCP {target} is unavailable; publishing without it")
 
     cli_base = f"CrossDesk-CLI-v{cli['version']}-base.tgz"
     if (output / cli_base).exists():
         print(f"reuse {cli_base}")
     else:
-        copy(require(staging.rglob(f"chunkdash-crossdesk-cli-{cli['version']}.tgz"),
-                     "CLI entry package"), output, cli_base)
+        cli_base_matches = sorted(
+            staging.rglob(f"chunkdash-crossdesk-cli-{cli['version']}.tgz"))
+        if cli_base_matches:
+            copy(cli_base_matches[0], output, cli_base)
+        else:
+            print("warning: CLI entry package is unavailable; publishing without it")
     mcp_base = f"CrossDesk-MCP-v{mcp['version']}-base.tgz"
     if (output / mcp_base).exists():
         print(f"reuse {mcp_base}")
     else:
-        copy(require(staging.rglob("mcp-package/*.tgz"), "MCP entry package"),
-             output, mcp_base)
+        mcp_base_matches = sorted(staging.rglob("mcp-package/*.tgz"))
+        if mcp_base_matches:
+            copy(mcp_base_matches[0], output, mcp_base)
+        else:
+            print("warning: MCP entry package is unavailable; publishing without it")
     copy(repo_root / ".github/signing/windows/crossdesk-custom.cer", output,
          "CrossDesk-Custom-CodeSigning.cer")
 

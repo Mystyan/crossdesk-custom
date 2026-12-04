@@ -1123,19 +1123,22 @@ jobs:
         shell: bash
         run: |
           failed=0
-          # macOS is published when its runner completes, but a cancelled
-          # Intel macOS runner must not hide Windows, Android, iOS, Linux and
-          # CLI/MCP assets from users.
-          for platform in LINUX WINDOWS ANDROID IOS CLI MCP; do
+          # macOS and per-architecture CLI packages are published when their
+          # runners complete, but a cancelled runner must not hide Windows,
+          # Android, iOS and Linux assets from users.
+          for platform in LINUX WINDOWS ANDROID IOS; do
             result="${!platform}"
             if [[ "${result}" != "success" ]]; then
               echo "::error::${platform} build result: ${result}"
               failed=1
             fi
           done
-          if [[ "${MACOS}" != "success" ]]; then
-            echo "::warning::macOS build incomplete: ${MACOS}; continuing with available macOS assets"
-          fi
+          for platform in MACOS CLI MCP; do
+            result="${!platform}"
+            if [[ "${result}" != "success" ]]; then
+              echo "::warning::${platform} build incomplete: ${result}; continuing with available assets"
+            fi
+          done
           exit "${failed}"
 
       - name: Checkout code
