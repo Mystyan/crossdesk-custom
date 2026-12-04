@@ -20,6 +20,8 @@ final class AppUpdateChecker {
     String releaseNotes = "";
     String releaseDate = "";
     String downloadUrl = "";
+    String downloadSha256 = "";
+    long downloadSize = 0;
 
     AppUpdateChecker(String currentVersion, Runnable changed) {
         this(currentVersion, RemoteVersionCheck.ReleaseRequest::start,
@@ -70,7 +72,8 @@ final class AppUpdateChecker {
 
     /** Keeps display metadata for the details dialog; the native comparison stays authoritative. */
     private void readDetails(byte[] data) {
-        releaseName = releaseNotes = releaseDate = downloadUrl = "";
+        releaseName = releaseNotes = releaseDate = downloadUrl = downloadSha256 = "";
+        downloadSize = 0;
         if (data == null) return;
         try {
             JSONObject manifest = new JSONObject(new String(data, StandardCharsets.UTF_8));
@@ -79,7 +82,11 @@ final class AppUpdateChecker {
             releaseDate = manifest.optString("releaseDate", "");
             JSONObject downloads = manifest.optJSONObject("downloads");
             JSONObject android = downloads == null ? null : downloads.optJSONObject("android-arm64");
-            if (android != null) downloadUrl = android.optString("url", "");
+            if (android != null) {
+                downloadUrl = android.optString("url", "");
+                downloadSha256 = android.optString("sha256", "");
+                downloadSize = android.optLong("size", 0);
+            }
         } catch (org.json.JSONException ignored) {
             // Details are optional; the version label from the native check still drives the UI.
         }

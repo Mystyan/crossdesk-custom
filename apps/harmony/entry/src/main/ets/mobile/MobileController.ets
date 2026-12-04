@@ -200,6 +200,13 @@ export class MobileController {
   scope(): string { return MobileStore.scope(this.state.server, Number(this.state.port)); }
   now(): number { return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false); }
   toast(text: string): void { if (this.foreground) promptAction.showToast({ message: text, duration: 3000 }); else this.state.notice = text; }
+  copyUpdateLink(): void {
+    const url = 'https://github.com/Mystyan/crossdesk-custom/releases/latest';
+    pasteboard.getSystemPasteboard()
+      .setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url))
+      .then(() => this.toast(tr("链接已复制")))
+      .catch(() => this.toast(tr("复制失败，请重试")));
+  }
   async consent(): Promise<void> {
     if (!this.state.privacyAvailable) { this.state.notice = tr("隐私政策无法读取，请重新安装应用"); return; }
     try { this.store.put('consent', true); this.state.consent = true; this.state.modal = ''; await this.ensureSignal(); this.checkLocal(); }

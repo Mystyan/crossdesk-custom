@@ -146,6 +146,7 @@ export global UiStrings {
     in-out property <string> view: "View";
     in-out property <string> download: "Download";
     in-out property <string> download-action: "Download";
+    in-out property <string> copy-link: "Copy link";
     in-out property <string> install-update: "Install update";
     in-out property <string> retry-update: "Retry update";
     in-out property <string> install-update-confirm;
@@ -849,6 +850,7 @@ export component MainWindow inherits Window {
     callback browse-save-path;
     callback open-download;
     callback open-manual-download;
+    callback copy-update-link;
     callback confirm-update;
     callback cancel-update;
     callback open-website;
@@ -3950,6 +3952,14 @@ export component MainWindow inherits Window {
                             text: UiStrings.cancel;
                             clicked => { root.cancel-update(); root.update-open = false; }
                             cancel-update-metrics := Text { visible: false; text: UiStrings.cancel; font-size: 12px; }
+                        }
+                        WorkbenchButton {
+                            width: max(96px, copy-link-metrics.preferred-width + 24px);
+                            height: 34px;
+                            enabled: !root.update-install-busy;
+                            text: UiStrings.copy-link;
+                            clicked => { root.copy-update-link(); }
+                            copy-link-metrics := Text { visible: false; text: UiStrings.copy-link; font-size: 12px; }
                         }
                         if root.update-install-failed && root.update-install-available: WorkbenchButton {
                             width: max(110px, manual-download-metrics.preferred-width + 24px);

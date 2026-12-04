@@ -145,6 +145,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         ui=new MobileUi(this);history=new RecentConnections(this);remoteOrientation=new RemoteOrientation(this);
         pageHost=new PageHost(this);setContentView(pageHost);
         preferences=getSharedPreferences("settings",MODE_PRIVATE);host=preferences.getString("host","crossdesk.mystyan.com");port=preferences.getInt("port",19090);
+        AppUpdateInstaller.cleanup(this);
         recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
         recentPresence.changed=this::renderRecentConnections;
         remoteVersionCheck=new RemoteVersionCheck(this::showRemoteUpdate);
@@ -162,6 +163,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private TextView text(String title,int size,boolean bold){return ui.text(title,size,bold);}
     private String serverKey(){return host+":"+port;}
     private void toast(String value){Toast.makeText(this,value,Toast.LENGTH_SHORT).show();}
+    void installAppUpdate(String url,String sha256,long size,String version){
+        if(AppUpdateInstaller.installDownloaded(this,version,sha256,size))return;
+        android.app.ProgressDialog progress=new android.app.ProgressDialog(this);
+        progress.setTitle(L10n.tr("下载更新"));
+        progress.setMessage(L10n.tr("正在下载更新包…"));
+        progress.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(100);progress.setCancelable(false);progress.show();
+        AppUpdateInstaller.downloadAndInstall(this,url,sha256,size,version,new AppUpdateInstaller.Callback(){
+            @Override public void progress(int percent){runOnUiThread(()->progress.setProgress(percent));}
+            @Override public void ready(){runOnUiThread(progress::dismiss);}
+            @Override public void failed(String reason){runOnUiThread(()->{progress.dismiss();toast(reason);});}
+        });
+    }
     private void hideKeyboard(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);root.clearFocus();}
     // Legacy inset handling also includes the IME on non-session pages. The
     // decor-fitting call below is restricted to Android 11–14.

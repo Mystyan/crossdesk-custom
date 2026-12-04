@@ -2,6 +2,9 @@ package cn.crossdesk.mobile;
 
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.view.Gravity;
@@ -70,11 +73,21 @@ final class AboutPages {
             message.append(L10n.tr("更新内容")).append('\n').append(updates.releaseNotes);
         }
         String url=updates.downloadUrl.isEmpty()?"https://github.com/Mystyan/crossdesk-custom/releases/latest":updates.downloadUrl;
+        boolean downloaded=AppUpdateInstaller.hasDownloadedPackage(activity,updates.availableVersion);
         new AlertDialog.Builder(activity)
                 .setTitle(L10n.format("新版本可用：v{0}",updates.availableVersion))
                 .setMessage(message.length()==0?null:message.toString().trim())
                 .setNegativeButton(L10n.tr("取消"),null)
-                .setPositiveButton(L10n.tr("下载"),(dialog,which)->open(url))
+                .setNeutralButton(L10n.tr("复制链接"),(dialog,which)->{
+                    ClipboardManager clipboard=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("CrossDesk",url));
+                    Toast.makeText(activity,L10n.tr("链接已复制"),Toast.LENGTH_SHORT).show();
+                })
+                .setPositiveButton(L10n.tr(downloaded?"安装":"下载并安装"),(dialog,which)->{
+                    if(updates.downloadUrl.isEmpty())open(url);
+                    else activity.installAppUpdate(updates.downloadUrl,updates.downloadSha256,
+                            updates.downloadSize,updates.availableVersion);
+                })
                 .show();
     }
     private void components(){

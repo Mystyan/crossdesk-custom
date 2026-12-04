@@ -2296,6 +2296,19 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     OpenUrl(latest && !latest->download_url.empty() ? latest->download_url
                                                    : "https://github.com/Mystyan/crossdesk-custom/releases");
   });
+  main->on_copy_update_link([this, main] {
+    const auto& latest = update_checker_->latest();
+    const std::string url =
+        latest && !latest->download_url.empty()
+            ? latest->download_url
+            : "https://github.com/Mystyan/crossdesk-custom/releases";
+    if (!SDL_SetClipboardText(url.c_str())) {
+      LOG_WARN("Copy update link failed: {}", SDL_GetError());
+      return;
+    }
+    main->set_update_install_status(UiText(localization::Literal(
+        "已复制到剪贴板", localization_language_index_)));
+  });
   main->on_open_download([this, main] {
 #if CROSSDESK_HAS_UPDATER
     const auto& signed_latest = update_checker_->latest();

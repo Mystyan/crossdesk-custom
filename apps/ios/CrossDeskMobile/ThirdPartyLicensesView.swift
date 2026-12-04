@@ -79,6 +79,7 @@ struct SourceMetadata: Decodable {
 struct ThirdPartyLicensesView: View {
     @ObservedObject var session: RemoteSessionModel
     @EnvironmentObject private var appUpdates: AppUpdateChecker
+    @State private var copiedUpdateLink = false
     var body: some View {
         List {
             Section {
@@ -95,6 +96,17 @@ struct ThirdPartyLicensesView: View {
                             Spacer()
                             Image(systemName: "arrow.up.right")
                         }
+                    }
+                    Button {
+                        UIPasteboard.general.string = appStoreURL.absoluteString
+                        copiedUpdateLink = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            copiedUpdateLink = false
+                        }
+                    } label: {
+                        Label(copiedUpdateLink ? NSLocalizedString("已复制", comment: "") :
+                                NSLocalizedString("复制链接", comment: ""),
+                              systemImage: copiedUpdateLink ? "checkmark" : "doc.on.doc")
                     }
                 }
                 if !session.hasNetworkConsent {

@@ -107,6 +107,39 @@ bool IsSha256(const std::string& value) {
          });
 }
 
+// The installer process reads the package after this app exits. Keep recent
+// packages, but remove abandoned downloads and installers that have already had
+// time to finish. Called on every startup and before a new download.
+void CleanupStalePackages(const fs::path& directory) {
+  std::error_code error;
+  if (!fs::is_directory(directory, error)) return;
+  // An installer launched by the previous process is done once the app starts
+  // again. Remove its package immediately instead of waiting for the age cap.
+  const auto marker = directory / "pending-cleanup";
+  if (fs::is_regular_file(marker, error)) {
+    std::ifstream input(marker);
+    std::string name;
+    if (std::getline(input, name) && name.find('/') == std::string::npos &&
+        name.find('\\') == std::string::npos && name != "." && name != "..")
+      fs::remove(directory / name, error);
+    input.close();
+    fs::remove(marker, error);
+  }
+  const auto now = fs::file_time_type::clock::now();
+  for (const auto& entry : fs::directory_iterator(directory, error)) {
+    if (error) return;
+    if (!entry.is_regular_file(error)) continue;
+    const auto extension = entry.path().extension();
+    if (extension != ".exe" && extension != ".pkg" && extension != ".deb" &&
+        extension != ".zip")
+      continue;
+    std::error_code time_error;
+    const auto modified = fs::last_write_time(entry.path(), time_error);
+    if (time_error || now - modified < std::chrono::hours(24)) continue;
+    fs::remove(entry.path(), error);
+  }
+}
+
 bool ParseAsset(const VersionInfo& latest, Asset* asset) {
   if (!asset || !SupportedPlatform() || latest.download_url.empty() ||
       latest.download_filename.empty()) {
@@ -239,7 +272,9 @@ void RunInstaller(const fs::path& package) {
 
 }  // namespace
 
-UpdateInstaller::UpdateInstaller(fs::path cache) : cache_(std::move(cache)) {}
+UpdateInstaller::UpdateInstaller(fs::path cache) : cache_(std::move(cache)) {
+  CleanupStalePackages(cache_ / "updates");
+}
 
 UpdateInstaller::~UpdateInstaller() {
   cancel_ = true;
@@ -276,21 +311,37 @@ void UpdateInstaller::Start(const VersionInfo& latest) {
       if (error) {
         throw std::runtime_error("Cannot create the update directory");
       }
+      CleanupStalePackages(directory);
       const auto package = directory / asset.filename;
-      LOG_INFO("Downloading update package: {}", asset.url);
-      Download(asset, package, progress_, cancel_);
-      if (cancel_) {
-        throw std::runtime_error("Update cancelled");
+      std::error_code stale_error;
+      fs::remove(package, stale_error);
+      try {
+        LOG_INFO("Downloading update package: {}", asset.url);
+        Download(asset, package, progress_, cancel_);
+        if (cancel_) {
+          throw std::runtime_error("Update cancelled");
+        }
+        updater::Artifact verified;
+        verified.size = asset.size;
+        verified.sha256 = asset.sha256;
+        updater::VerifyPackage(package, verified);
+        if (cancel_) {
+          throw std::runtime_error("Update cancelled");
+        }
+        RunInstaller(package);
+        LOG_INFO("Update installer started: {}", updater::PathUtf8(package));
+        // The installer reads this package after the app exits. Record it so
+        // the next startup removes it immediately.
+        {
+          std::ofstream marker(directory / "pending-cleanup",
+                               std::ios::binary | std::ios::trunc);
+          marker << asset.filename;
+        }
+      } catch (...) {
+        std::error_code cleanup_error;
+        fs::remove(package, cleanup_error);
+        throw;
       }
-      updater::Artifact verified;
-      verified.size = asset.size;
-      verified.sha256 = asset.sha256;
-      updater::VerifyPackage(package, verified);
-      if (cancel_) {
-        throw std::runtime_error("Update cancelled");
-      }
-      RunInstaller(package);
-      LOG_INFO("Update installer started: {}", updater::PathUtf8(package));
     });
   } catch (const std::exception& exception) {
     error_ = exception.what();

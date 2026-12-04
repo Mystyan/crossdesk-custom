@@ -6,6 +6,21 @@
 #include <stdexcept>
 
 namespace crossdesk::updater {
+namespace {
+void RemoveDownloadedPackages(const fs::path& directory) {
+  std::error_code error;
+  if (!fs::is_directory(directory, error)) return;
+  for (const auto& entry : fs::directory_iterator(directory, error)) {
+    if (error) return;
+    if (!entry.is_regular_file(error)) continue;
+    const auto extension = entry.path().extension();
+    if (extension == ".exe" || extension == ".pkg" || extension == ".deb" ||
+        extension == ".zip")
+      fs::remove(entry.path(), error);
+  }
+}
+}  // namespace
+
 Controller::Controller(fs::path cache) : cache_(std::move(cache)) {
   // A previous result survives a restart. Incomplete jobs are never replayed.
   try {
@@ -13,6 +28,7 @@ Controller::Controller(fs::path cache) : cache_(std::move(cache)) {
     if (!fs::exists(previous / "result.json")) {
       state_ = State::Failed;
       error_ = "The previous update was interrupted. Download and retry.\n" + PathUtf8(previous);
+      RemoveDownloadedPackages(previous);
       return;
     }
     const auto result = nlohmann::json::parse(ReadText(previous / "result.json"));
@@ -20,10 +36,13 @@ Controller::Controller(fs::path cache) : cache_(std::move(cache)) {
       state_ = State::Failed;
       error_ = result.value("error", std::string("Update did not complete")) +
                "\n" + PathUtf8(previous);
+      RemoveDownloadedPackages(previous);
     } else if (fs::exists(previous / "started")) {
-      // Retire receipts confirmed by older clients too, before temporary
-      // storage is cleaned by the OS and a successful update looks interrupted.
+      // The new build has started at least once. No pointer, result or
+      // installer package from this job is needed anymore.
       fs::remove(cache_ / "last-update");
+      std::error_code ignored;
+      fs::remove_all(previous, ignored);
     }
   } catch (const std::exception&) {}
 }
@@ -40,8 +59,10 @@ void Controller::ConfirmStartup() {
     if (artifact.version == built) {
       WriteText(previous / "started", "started\n");
       // Acknowledge the coordinator first. Successful startup no longer needs
-      // a persistent pointer into a temporary job directory.
+      // a persistent pointer, receipt or installer package.
       fs::remove(cache_ / "last-update");
+      std::error_code ignored;
+      fs::remove_all(previous, ignored);
     }
   } catch (const std::exception&) {}
 }

@@ -445,7 +445,12 @@ struct Mobile {
     Column() {
       Column() {
         this.ValueRow(tr("版本"), this.state.version)
-        if (this.state.update) { this.Rule(); this.SettingRow(tr("新版本可用"), `v${this.state.update}`, () => this.controller?.platform.openLink('https://github.com/Mystyan/crossdesk-custom/releases/latest')) }
+        if (this.state.update) {
+          this.Rule();
+          this.SettingRow(tr("新版本可用"), `v${this.state.update}`, () => this.controller?.platform.openLink('https://github.com/Mystyan/crossdesk-custom/releases/latest'));
+          this.Rule();
+          this.SettingRow(tr("复制链接"), '', () => this.controller?.copyUpdateLink());
+        }
         if (this.state.updateStatus) { this.Footer(this.state.updateStatus) }
         this.Rule()
         this.Action(tr("检查更新"), () => this.controller?.checkLocal(true))
