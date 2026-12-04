@@ -910,7 +910,7 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
       (enable_srtp_ || !fingerprints->punch_fingerprint.empty());
   punch_retry_supported_ =
       punch_remote_supported_ && SupportsUdpPunchRetry(remote_sdp);
-  LOG_DEBUG(
+  LOG_INFO(
       "ICE punch session={:016x} event=negotiated sdp_role={} "
       "upgrade_window_ms={} upgrade_interval_ms={} peer_upgrade={} "
       "forced_relay={} reliable={} local_support={} peer_support={} "
@@ -1928,7 +1928,7 @@ void IceAgent::MaybeStartPunch() {
     return;
   if (punch_original_deadline_ms_ &&
       g_get_monotonic_time() / 1000 >= punch_original_deadline_ms_) {
-    LOG_DEBUG(
+    LOG_INFO(
         "ICE punch session={:016x} event=skipped reason=upgrade-window-expired",
         punch_log_id_.load());
     punch_attempted_ = true;
@@ -1941,7 +1941,7 @@ void IceAgent::MaybeStartPunch() {
        remote->type != NICE_CANDIDATE_TYPE_RELAYED)) {
     return;
   }
-  LOG_DEBUG("ICE punch session={:016x} event=armed trigger_delay_ms={}",
+  LOG_INFO("ICE punch session={:016x} event=armed trigger_delay_ms={}",
            punch_log_id_.load(), punch_config_.trigger_delay_ms);
   punch_packet_handler_ = g_signal_connect(
       agent_, "punch-packet", G_CALLBACK(OnPunchPacketStatic), this);
@@ -1951,7 +1951,7 @@ void IceAgent::MaybeStartPunch() {
 }
 void IceAgent::StopPunch() {
   if (relay_selected_ms_ && !punch_runtime_) {
-    LOG_DEBUG(
+    LOG_INFO(
         "ICE punch session={:016x} event=closed-before-start enabled={} "
         "mapping_updated={} ice_ready={} dtls_verified={} attempted={}",
         punch_log_id_.load(), punch_remote_supported_.load(),
@@ -2040,7 +2040,7 @@ gboolean IceAgent::PunchTickStatic(gpointer data) {
         const char* reason = deadline <= now ? "upgrade-window-unavailable"
                              : !chosen       ? "no-eligible-mapping"
                                              : "key-export-failed";
-        LOG_DEBUG(
+        LOG_INFO(
             "ICE punch session={:016x} event=skipped reason={} "
             "selected_base={}:{} snapshots={} remaining_ms={}",
             self->punch_log_id_.load(), reason, selected_ip, selected_port,

@@ -59,7 +59,7 @@ PunchRuntime::PunchRuntime(NiceAgent* a, guint stream, bool offer,
     if (sent != static_cast<int>(b.size())) ++control_tx_errors_;
   };
   hooks.remote_hello = [this](const Json& hello, int64_t now) {
-    LOG_DEBUG("ICE punch session={:016x} event=peer-hello", log_id_);
+    LOG_INFO("ICE punch session={:016x} event=peer-hello", log_id_);
     int64_t age = 0;
     for (const auto& sample : hello["samples"])
       age = std::max(age, sample["age_ms"].get<int64_t>());
@@ -84,7 +84,7 @@ PunchRuntime::PunchRuntime(NiceAgent* a, guint stream, bool offer,
 }
 PunchRuntime::~PunchRuntime() { Stop("disconnect", false); }
 bool PunchRuntime::Begin(int64_t now) {
-  LOG_DEBUG(
+  LOG_INFO(
       "ICE punch session={:016x} event=begin sdp_role={} base={}:{} "
       "samples={} remaining_ms={} retry={}",
       log_id_, offer_ ? "offer" : "answer", snapshot_.local_ip,
@@ -136,7 +136,7 @@ bool PunchRuntime::Prepare(const Json& p) {
                            local_config_.mapping_sample_max_age_ms) !=
       PunchMapping::Unknown;
   const auto reject = [this](const char* reason) {
-    LOG_DEBUG("ICE punch session={:016x} event=prepare-failed reason={}",
+    LOG_INFO("ICE punch session={:016x} event=prepare-failed reason={}",
              log_id_, reason);
     return false;
   };
@@ -219,7 +219,7 @@ PunchNegotiation::Preparation PunchRuntime::PrepareBatch() {
   if (stopped_) return Result::Failed;
   if (now >= original_deadline_ || now >= remote_snapshot_deadline_ ||
       !observation_valid) {
-    LOG_DEBUG(
+    LOG_INFO(
         "ICE punch session={:016x} event=prepare-failed reason=expired "
         "window_ms={} peer_mapping_ms={} local_mapping_valid={}",
         log_id_, original_deadline_ - now, remote_snapshot_deadline_ - now,
@@ -238,7 +238,7 @@ PunchNegotiation::Preparation PunchRuntime::PrepareBatch() {
     e.id = nice_agent_punch_open_v1(agent_, stream_, 1, epoch_, &base_, pool_,
                                     &e.bound);
     if (!e.id) {
-      LOG_DEBUG(
+      LOG_INFO(
           "ICE punch session={:016x} event=prepare-failed reason=socket-open "
           "opened={} target={}",
           log_id_, endpoints_.size(), prepare_socket_count_);
@@ -462,7 +462,7 @@ bool PunchRuntime::Promote(uint64_t id) {
   }
   it->promoted = true;
   ++promoted_;
-  LOG_DEBUG(
+  LOG_INFO(
       "ICE punch session={:016x} event=promoted local_port={} anchor={}:{}",
       log_id_, nice_address_get_port(&it->bound), Ip(anchor_),
       nice_address_get_port(&anchor_));
@@ -509,7 +509,7 @@ void PunchRuntime::Direct(uint64_t epoch, uint64_t handle,
     Promote(handle);
   } else {
     if (++probes_rx_ == 1)
-      LOG_DEBUG(
+      LOG_INFO(
           "ICE punch session={:016x} event=first-valid-probe local_port={} "
           "peer={}:{}",
           log_id_, nice_address_get_port(&it->bound), Ip(packet->addr),
