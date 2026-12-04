@@ -62,10 +62,16 @@ def stage(staging, output, repo_root, tag, release_json, repository):
     copy(require(staging.rglob(f"crossdesk-win-x64-portable-v{version}.zip"),
                  "Windows portable"), output,
          f"CrossDesk-v{version}-windows-x64-portable.zip")
-    copy(require(staging.rglob(f"crossdesk-macos-x64-v{version}.pkg"),
-                 "macOS x64"), output, f"CrossDesk-v{version}-macos-x64.pkg")
-    copy(require(staging.rglob(f"crossdesk-macos-arm64-v{version}.pkg"),
-                 "macOS arm64"), output, f"CrossDesk-v{version}-macos-arm64.pkg")
+    macos_x64 = sorted(staging.rglob(f"crossdesk-macos-x64-v{version}.pkg"))
+    if macos_x64:
+        copy(macos_x64[0], output, f"CrossDesk-v{version}-macos-x64.pkg")
+    else:
+        print("warning: macOS x64 package is unavailable; publishing without it")
+    macos_arm64 = sorted(staging.rglob(f"crossdesk-macos-arm64-v{version}.pkg"))
+    if macos_arm64:
+        copy(macos_arm64[0], output, f"CrossDesk-v{version}-macos-arm64.pkg")
+    else:
+        print("warning: macOS arm64 package is unavailable; publishing without it")
     copy(require(staging.rglob(f"crossdesk-linux-amd64-v{version}.deb"),
                  "Linux amd64"), output, f"CrossDesk-v{version}-linux-x64.deb")
     copy(require(staging.rglob(

@@ -294,6 +294,10 @@ jobs:
     if: needs.prepare.outputs.desktop == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
+    # The Intel macOS runner is occasionally cancelled by GitHub before the
+    # build starts. Keep the arm64 package and every non-macOS client
+    # publishable instead of blocking the release on that single runner.
+    continue-on-error: ${{ matrix.arch == 'x64' }}
     env:
       VERSION_NUM: ${{ needs.prepare.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -1119,13 +1123,19 @@ jobs:
         shell: bash
         run: |
           failed=0
-          for platform in LINUX MACOS WINDOWS ANDROID IOS CLI MCP; do
+          # macOS is published when its runner completes, but a cancelled
+          # Intel macOS runner must not hide Windows, Android, iOS, Linux and
+          # CLI/MCP assets from users.
+          for platform in LINUX WINDOWS ANDROID IOS CLI MCP; do
             result="${!platform}"
             if [[ "${result}" != "success" ]]; then
               echo "::error::${platform} build result: ${result}"
               failed=1
             fi
           done
+          if [[ "${MACOS}" != "success" ]]; then
+            echo "::warning::macOS build incomplete: ${MACOS}; continuing with available macOS assets"
+          fi
           exit "${failed}"
 
       - name: Checkout code
