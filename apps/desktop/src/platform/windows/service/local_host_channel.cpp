@@ -63,12 +63,35 @@ bool LocalHostChannel::Authenticate(HANDLE pipe, std::string& reason) const {
   const auto user = User(token.value);
   if (user.empty()) return false;
   const auto sid = reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid;
+
+  Handle own_token;
+  reason = "pipe server token cannot be queried";
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own_token.value))
+    return false;
+  const auto own_user = User(own_token.value);
+  if (own_user.empty()) return false;
+  const auto own_sid =
+      reinterpret_cast<const TOKEN_USER*>(own_user.data())->User.Sid;
+
   if (!server_) {
-    reason = "pipe server is not SYSTEM";
-    return IsWellKnownSid(sid, WinLocalSystemSid);
+    // The host may run either as SYSTEM or as the interactive console user.
+    // Accept both, but never a different user in this session.
+    if (IsWellKnownSid(sid, WinLocalSystemSid)) return true;
+    reason = "pipe server is not this user or SYSTEM";
+    return EqualSid(sid, own_sid);
   }
-  // A different elevated user must not attach to this console user's files,
-  // clipboard, or host controls. The pipe DACL also excludes non-admin callers.
+
+  if (!IsWellKnownSid(own_sid, WinLocalSystemSid)) {
+    // A user-mode host cannot call WTSQueryUserToken (SeTcbPrivilege). It was
+    // started with the console user token, so its own user is the expected
+    // peer; the session and image checks above already restrict the pipe.
+    reason = "pipe client is not the console user";
+    return EqualSid(sid, own_sid);
+  }
+
+  // A SYSTEM host accepts only the console user's token. A different elevated
+  // user must not attach to this console user's files, clipboard, or host
+  // controls. The pipe DACL also excludes non-admin callers.
   Handle console_token;
   reason = "console user token unavailable";
   if (!WTSQueryUserToken(session_, &console_token.value)) return false;
