@@ -38,6 +38,51 @@ struct ScopedHandle {
 
 using LocalBuffer = std::unique_ptr<void, decltype(&LocalFree)>;
 
+// CreateDirectoryW only honors the owner in a SECURITY_ATTRIBUTES descriptor
+// when SeRestorePrivilege is enabled. An elevated GUI otherwise creates the
+// machine directory owned by its user SID, which the trusted-owner check then
+// rejects on the next start. Enable the privilege for directory preparation.
+class ScopedRestorePrivilege {
+ public:
+  ScopedRestorePrivilege() {
+    if (!OpenProcessToken(GetCurrentProcess(),
+                          TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token_))
+      return;
+    LUID luid{};
+    if (!LookupPrivilegeValueW(nullptr, L"SeRestorePrivilege", &luid)) {
+      CloseHandle(token_);
+      token_ = nullptr;
+      return;
+    }
+    TOKEN_PRIVILEGES request{};
+    request.PrivilegeCount = 1;
+    request.Privileges[0].Luid = luid;
+    request.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    DWORD previous_size = sizeof(previous_);
+    if (!AdjustTokenPrivileges(token_, FALSE, &request, previous_size,
+                               &previous_, &previous_size) ||
+        GetLastError() != ERROR_SUCCESS) {
+      CloseHandle(token_);
+      token_ = nullptr;
+      return;
+    }
+    active_ = true;
+  }
+  ScopedRestorePrivilege(const ScopedRestorePrivilege&) = delete;
+  ScopedRestorePrivilege& operator=(const ScopedRestorePrivilege&) = delete;
+  ~ScopedRestorePrivilege() {
+    if (active_)
+      AdjustTokenPrivileges(token_, FALSE, &previous_, 0, nullptr, nullptr);
+    if (token_) CloseHandle(token_);
+  }
+  bool active() const { return active_; }
+
+ private:
+  HANDLE token_ = nullptr;
+  TOKEN_PRIVILEGES previous_{};
+  bool active_ = false;
+};
+
 std::string WideToUtf8(const wchar_t* value) {
   if (!value || !*value) return {};
   const int needed = WideCharToMultiByte(CP_UTF8, 0, value, -1, nullptr, 0,
@@ -338,6 +383,21 @@ bool CreateDirectoryIfMissing(const std::filesystem::path& root,
     return false;
   }
   LocalBuffer guard(descriptor, LocalFree);
+  PSID owner = nullptr;
+  BOOL owner_defaulted = FALSE;
+  if (!GetSecurityDescriptorOwner(descriptor, &owner, &owner_defaulted) ||
+      !owner) {
+    if (diagnostic) *diagnostic = "directory security descriptor has no owner";
+    return false;
+  }
+  (void)owner_defaulted;
+  ScopedRestorePrivilege restore_privilege;
+  if (!restore_privilege.active()) {
+    if (diagnostic) {
+      *diagnostic = "cannot enable SeRestorePrivilege for directory owner";
+    }
+    return false;
+  }
   SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor,
                                  FALSE};
   const bool created = CreateDirectoryW(root.c_str(), &attributes) != FALSE;
@@ -346,6 +406,31 @@ bool CreateDirectoryIfMissing(const std::filesystem::path& root,
     if (diagnostic) {
       *diagnostic =
           "CreateDirectoryW failed (Win32=" + std::to_string(error) + ")";
+    }
+    return false;
+  }
+  // Repair both new and pre-existing directories. A GUI built before this
+  // fix may already have created the machine directory with a user owner.
+  ScopedHandle directory{CreateFileW(
+      root.c_str(), WRITE_OWNER | READ_CONTROL,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr)};
+  if (directory.value == INVALID_HANDLE_VALUE) {
+    if (diagnostic) {
+      *diagnostic = "cannot open directory to set owner (Win32=" +
+                    std::to_string(GetLastError()) + ")";
+    }
+    return false;
+  }
+  if (!VerifyHandleNotReparse(directory.value, true, nullptr, diagnostic))
+    return false;
+  if (SetSecurityInfo(directory.value, SE_FILE_OBJECT,
+                      OWNER_SECURITY_INFORMATION, owner, nullptr, nullptr,
+                      nullptr) != ERROR_SUCCESS) {
+    if (diagnostic) {
+      *diagnostic = "cannot set directory owner (Win32=" +
+                    std::to_string(GetLastError()) + ")";
     }
     return false;
   }
