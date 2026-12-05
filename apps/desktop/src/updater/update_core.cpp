@@ -9,8 +9,17 @@
 #include <array>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <wincrypt.h>
+#endif
 
 #ifndef CROSSDESK_UPDATE_PUBLIC_KEY
 #define CROSSDESK_UPDATE_PUBLIC_KEY ""
@@ -185,6 +194,62 @@ void VerifyPackage(const fs::path& file, const Artifact& artifact) {
     throw std::runtime_error("Update package verification failed");
 }
 
+std::string WindowsRootCaBundle() {
+#if defined(_WIN32)
+  static std::once_flag once;
+  static std::string path;
+  std::call_once(once, [] {
+    HCERTSTORE store = CertOpenStore(
+        CERT_STORE_PROV_SYSTEM_W, 0, 0,
+        CERT_SYSTEM_STORE_LOCAL_MACHINE | CERT_STORE_READONLY_FLAG, L"ROOT");
+    if (!store) return;
+    std::error_code ec;
+    fs::path bundle = fs::temp_directory_path(ec);
+    if (ec) {
+      CertCloseStore(store, 0);
+      return;
+    }
+    bundle /= "CrossDesk-windows-roots.pem";
+    std::ofstream out(bundle, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      CertCloseStore(store, 0);
+      return;
+    }
+    PCCERT_CONTEXT context = nullptr;
+    std::size_t count = 0;
+    while ((context = CertEnumCertificatesInStore(store, context)) != nullptr) {
+      DWORD chars = 0;
+      if (!CryptBinaryToStringA(context->pbCertEncoded, context->cbCertEncoded,
+                                CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF,
+                                nullptr, &chars) ||
+          chars == 0) {
+        continue;
+      }
+      std::string base64(chars, '\0');
+      if (!CryptBinaryToStringA(context->pbCertEncoded, context->cbCertEncoded,
+                                CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF,
+                                base64.data(), &chars)) {
+        continue;
+      }
+      base64.resize(chars);
+      while (!base64.empty() && base64.back() == '\0') base64.pop_back();
+      out << "-----BEGIN CERTIFICATE-----\n";
+      for (std::size_t offset = 0; offset < base64.size(); offset += 64) {
+        out << base64.substr(offset, 64) << '\n';
+      }
+      out << "-----END CERTIFICATE-----\n";
+      ++count;
+    }
+    CertCloseStore(store, 0);
+    out.close();
+    if (count > 0) path = bundle.string();
+  });
+  return path;
+#else
+  return {};
+#endif
+}
+
 void DownloadPackage(const Artifact& artifact, const fs::path& destination,
                      std::atomic<int>& progress, const std::atomic<bool>& cancel) {
   httplib::Client client(kDownloadOrigin);
@@ -192,11 +257,14 @@ void DownloadPackage(const Artifact& artifact, const fs::path& destination,
   client.set_read_timeout(30);
   client.set_write_timeout(10);
   client.set_max_timeout(30 * 60 * 1000);
-  client.set_follow_location(false);
+  client.set_follow_location(true);
 #if defined(__linux__)
   for (const char* bundle : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"}) {
     if (fs::exists(bundle)) { client.set_ca_cert_path(bundle); break; }
   }
+#elif defined(_WIN32)
+  const auto ca_bundle = WindowsRootCaBundle();
+  if (!ca_bundle.empty()) client.set_ca_cert_path(ca_bundle);
 #endif
   std::ofstream file(destination, std::ios::binary | std::ios::trunc);
   if (!file) throw std::runtime_error("Cannot create update download");

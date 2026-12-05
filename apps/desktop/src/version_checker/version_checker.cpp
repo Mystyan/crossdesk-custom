@@ -145,6 +145,13 @@ void FillDownloadInfo(const nlohmann::json& manifest,
 void ConfigureUpdateHttpClient(httplib::Client& client) {
 #if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
   ConfigureLinuxCaCerts(&client);
+#elif defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(_WIN32)
+  const auto bundle = updater::WindowsRootCaBundle();
+  if (!bundle.empty()) {
+    client.set_ca_cert_path(bundle);
+  } else {
+    LOG_WARN("No Windows root CA bundle for update requests");
+  }
 #else
   (void)client;
 #endif

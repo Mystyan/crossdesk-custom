@@ -38,6 +38,9 @@ std::string DownloadUrl(const std::string& manifest, const std::string& platform
 std::string SignedDownload(const std::string& manifest, const std::string& platform);
 std::string Sha256(const std::string& value);
 void VerifyPackage(const fs::path& file, const Artifact& artifact);
+// PEM bundle exported from the Windows ROOT store for httplib/OpenSSL. Empty
+// on other platforms or when the store cannot be read.
+std::string WindowsRootCaBundle();
 void CopyPackage(const fs::path& source, const fs::path& destination, const Artifact& artifact);
 void DownloadPackage(const Artifact& artifact, const fs::path& destination,
                      std::atomic<int>& progress, const std::atomic<bool>& cancel);

@@ -60,6 +60,15 @@ void EnsureConsoleForCli() {
     return;
   }
 
+  // Keep a stdout handle inherited from the parent shell, including a pipe
+  // used by PowerShell redirection. Reopening CONOUT$ would bypass that pipe
+  // and make --unattended-status appear to print nothing.
+  const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (output != nullptr && output != INVALID_HANDLE_VALUE) {
+    console_ready = true;
+    return;
+  }
+
   if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
     DWORD error = GetLastError();
     if (error != ERROR_ACCESS_DENIED) {
