@@ -11,8 +11,11 @@
 namespace crossdesk {
 
 int GuiApplication::RunUnattended(void* stop_event, void* heartbeat) {
-  if (!stop_event || !IsLocalSystemProcess() ||
-      !RepairUnattendedDirectory(false) ||
+  // The host may be started with the interactive console user token (the
+  // service launches it in the user session for capture/input). It must still
+  // be in a non-zero session and own the shared machine identity; the local
+  // host pipe authenticates that peer separately.
+  if (!stop_event || !RepairUnattendedDirectory(false) ||
       (!IsUnattendedEnabled() && !SharedHostIdentity::GuiPresent()))
     return 1;
   unattended_host_ = true;
