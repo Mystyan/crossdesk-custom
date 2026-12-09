@@ -734,10 +734,7 @@ class ScopedHostRepairPrivileges {
                                        L"SeRestorePrivilege",
                                        L"SeTakeOwnershipPrivilege"};
     constexpr DWORD kCount = 3;
-    struct Privileges {
-      DWORD count;
-      LUID_AND_ATTRIBUTES items[3];
-    } request{3}, previous{};
+    Privileges request{3};
     for (DWORD i = 0; i < kCount; ++i) {
       if (!LookupPrivilegeValueW(nullptr, kPrivileges[i], &request.items[i].Luid)) {
         CloseHandle(token_);
@@ -746,11 +743,11 @@ class ScopedHostRepairPrivileges {
       }
       request.items[i].Attributes = SE_PRIVILEGE_ENABLED;
     }
-    DWORD previous_size = sizeof(previous);
+    DWORD previous_size = sizeof(previous_);
     const DWORD request_size = sizeof(request);
     if (!AdjustTokenPrivileges(
             token_, FALSE, reinterpret_cast<TOKEN_PRIVILEGES*>(&request),
-            request_size, reinterpret_cast<TOKEN_PRIVILEGES*>(&previous),
+            request_size, reinterpret_cast<TOKEN_PRIVILEGES*>(&previous_),
             &previous_size) ||
         GetLastError() != ERROR_SUCCESS) {
       CloseHandle(token_);
@@ -772,7 +769,13 @@ class ScopedHostRepairPrivileges {
   bool active() const { return active_; }
 
  private:
+  struct Privileges {
+    DWORD count;
+    LUID_AND_ATTRIBUTES items[3];
+  };
+
   HANDLE token_ = nullptr;
+  Privileges previous_{};
   bool active_ = false;
 };
 
