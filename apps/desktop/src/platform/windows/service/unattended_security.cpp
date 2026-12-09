@@ -718,6 +718,329 @@ bool RepairPrivateDirectory(const std::filesystem::path& root, bool create,
                                 diagnostic, repaired);
 }
 
+namespace {
+
+// The host store repair needs to read a foreign-owned legacy tree and to
+// re-own it. SeBackupPrivilege widens reads, SeRestorePrivilege widens writes
+// (including WRITE_DAC/WRITE_OWNER), and SeTakeOwnershipPrivilege guarantees
+// the owner switch even on file systems that restrict it.
+class ScopedHostRepairPrivileges {
+ public:
+  ScopedHostRepairPrivileges() {
+    if (!OpenProcessToken(GetCurrentProcess(),
+                          TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token_))
+      return;
+    constexpr LPCWSTR kPrivileges[] = {L"SeBackupPrivilege",
+                                       L"SeRestorePrivilege",
+                                       L"SeTakeOwnershipPrivilege"};
+    constexpr DWORD kCount = 3;
+    struct Privileges {
+      DWORD count;
+      LUID_AND_ATTRIBUTES items[3];
+    } request{3}, previous{};
+    for (DWORD i = 0; i < kCount; ++i) {
+      if (!LookupPrivilegeValueW(nullptr, kPrivileges[i], &request.items[i].Luid)) {
+        CloseHandle(token_);
+        token_ = nullptr;
+        return;
+      }
+      request.items[i].Attributes = SE_PRIVILEGE_ENABLED;
+    }
+    DWORD previous_size = sizeof(previous);
+    if (!AdjustTokenPrivileges(
+            token_, FALSE, reinterpret_cast<TOKEN_PRIVILEGES*>(&request),
+            sizeof(request), reinterpret_cast<TOKEN_PRIVILEGES*>(&previous),
+            &previous_size) ||
+        GetLastError() != ERROR_SUCCESS) {
+      CloseHandle(token_);
+      token_ = nullptr;
+      return;
+    }
+    active_ = true;
+  }
+  ScopedHostRepairPrivileges(const ScopedHostRepairPrivileges&) = delete;
+  ScopedHostRepairPrivileges& operator=(const ScopedHostRepairPrivileges&) =
+      delete;
+  ~ScopedHostRepairPrivileges() {
+    if (active_)
+      AdjustTokenPrivileges(
+          token_, FALSE,
+          reinterpret_cast<TOKEN_PRIVILEGES*>(&previous_), 0, nullptr, nullptr);
+    if (token_) CloseHandle(token_);
+  }
+  bool active() const { return active_; }
+
+ private:
+  HANDLE token_ = nullptr;
+  bool active_ = false;
+};
+
+struct HostStoreEntrySecurity {
+  bool canonical = false;
+  bool repairable = false;
+  std::string diagnostic;
+};
+
+// Canonical: SYSTEM owns the entry and a single protected ACE grants SYSTEM
+// full control. Repairable: an owner trusted for the machine directory, or a
+// protected single-principal full-access store from an older build. Anything
+// shared between unrelated users is rejected instead of silently adopted.
+bool EvaluateHostStoreEntry(HANDLE handle, bool directory,
+                            HostStoreEntrySecurity* out) {
+  *out = HostStoreEntrySecurity{};
+  PSID owner = nullptr;
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  const DWORD status = GetSecurityInfo(
+      handle, SE_FILE_OBJECT,
+      OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr,
+      &dacl, nullptr, &descriptor);
+  if (status != ERROR_SUCCESS) {
+    out->diagnostic =
+        "GetSecurityInfo failed (Win32=" + std::to_string(status) + ")";
+    return false;
+  }
+  LocalBuffer guard(descriptor, LocalFree);
+  if (!owner || !IsValidSid(owner)) {
+    out->diagnostic = "host identity store has no valid owner";
+    return false;
+  }
+  BYTE system_sid[SECURITY_MAX_SID_SIZE];
+  DWORD system_size = sizeof(system_sid);
+  if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, system_sid,
+                          &system_size)) {
+    out->diagnostic = "cannot resolve the SYSTEM SID";
+    return false;
+  }
+  const bool owner_system = EqualSid(owner, system_sid);
+  const bool owner_trusted =
+      owner_system || IsWellKnownSid(owner, WinBuiltinAdministratorsSid);
+
+  SECURITY_DESCRIPTOR_CONTROL control{};
+  DWORD revision = 0;
+  const bool dacl_protected =
+      GetSecurityDescriptorControl(descriptor, &control, &revision) &&
+      (control & SE_DACL_PROTECTED) != 0;
+  const BYTE required_flags =
+      directory ? static_cast<BYTE>(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)
+                : 0;
+
+  PSID ace_sid = nullptr;
+  ACCESS_MASK ace_mask = 0;
+  BYTE ace_flags = 0;
+  bool shape = dacl && dacl->AceCount == 1 && dacl_protected;
+  if (shape) {
+    void* raw = nullptr;
+    if (!GetAce(dacl, 0, &raw)) {
+      shape = false;
+    } else {
+      const auto* header = static_cast<const ACE_HEADER*>(raw);
+      ace_flags = header->AceFlags;
+      shape = ExtractAceSidAndMask(header, &ace_sid, &ace_mask) &&
+              header->AceType == ACCESS_ALLOWED_ACE_TYPE &&
+              ace_mask == FILE_ALL_ACCESS && ace_flags == required_flags &&
+              ace_sid && IsValidSid(ace_sid);
+    }
+  }
+  if (shape && owner_system && EqualSid(ace_sid, system_sid)) {
+    out->canonical = true;
+    return true;
+  }
+  if (owner_trusted ||
+      (shape && (EqualSid(ace_sid, owner) || EqualSid(ace_sid, system_sid)))) {
+    out->repairable = true;
+    return true;
+  }
+  out->diagnostic =
+      "host identity store is not private to SYSTEM (owner=" +
+      FormatSid(owner) + ", entries=" +
+      std::to_string(dacl ? dacl->AceCount : 0) + ", protected=" +
+      (dacl_protected ? "yes" : "no") + ", flags=" + FormatHex(ace_flags) +
+      ", sid=" + (ace_sid ? FormatSid(ace_sid) : std::string("none")) + ")";
+  return false;
+}
+
+bool ApplySystemPrivateSecurity(HANDLE handle, bool directory,
+                                std::string* diagnostic) {
+  BYTE system_sid[SECURITY_MAX_SID_SIZE];
+  DWORD system_size = sizeof(system_sid);
+  if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, system_sid,
+                          &system_size)) {
+    if (diagnostic) *diagnostic = "cannot resolve the SYSTEM SID";
+    return false;
+  }
+  if (SetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+                      system_sid, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+    if (diagnostic) {
+      *diagnostic = "cannot set host identity store owner (Win32=" +
+                    std::to_string(GetLastError()) + ")";
+    }
+    return false;
+  }
+  const wchar_t* sddl = directory
+                            ? L"O:SYG:SYD:P(A;OICI;FA;;;SY)"
+                            : L"O:SYG:SYD:P(A;;FA;;;SY)";
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl, SDDL_REVISION_1, &descriptor, nullptr)) {
+    if (diagnostic) *diagnostic = "cannot build the host identity store DACL";
+    return false;
+  }
+  LocalBuffer guard(descriptor, LocalFree);
+  PACL dacl = nullptr;
+  BOOL present = FALSE;
+  BOOL defaulted = FALSE;
+  if (!GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted) ||
+      !present || !dacl) {
+    if (diagnostic) *diagnostic = "host identity store DACL is missing";
+    return false;
+  }
+  if (SetSecurityInfo(handle, SE_FILE_OBJECT,
+                      DACL_SECURITY_INFORMATION |
+                          PROTECTED_DACL_SECURITY_INFORMATION,
+                      nullptr, nullptr, dacl, nullptr) != ERROR_SUCCESS) {
+    if (diagnostic) {
+      *diagnostic = "cannot set host identity store DACL (Win32=" +
+                    std::to_string(GetLastError()) + ")";
+    }
+    return false;
+  }
+  return true;
+}
+
+bool RepairHostStoreTree(const std::filesystem::path& path,
+                         std::string* diagnostic) {
+  // Keep the entry open without delete sharing so it cannot be replaced while
+  // its descriptor is read, repaired and verified.
+  ScopedHandle entry{CreateFileW(
+      path.c_str(),
+      FILE_READ_ATTRIBUTES | FILE_READ_DATA | READ_CONTROL | WRITE_DAC |
+          WRITE_OWNER,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr)};
+  if (entry.value == INVALID_HANDLE_VALUE) {
+    if (diagnostic) {
+      *diagnostic = "cannot open " + WideToUtf8(path.c_str()) + " (Win32=" +
+                    std::to_string(GetLastError()) + ")";
+    }
+    return false;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!GetFileInformationByHandle(entry.value, &info)) {
+    if (diagnostic) {
+      *diagnostic = "cannot inspect host identity store entry (Win32=" +
+                    std::to_string(GetLastError()) + ")";
+    }
+    return false;
+  }
+  const bool directory =
+      (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+  if (!VerifyHandleNotReparse(entry.value, directory, nullptr, diagnostic))
+    return false;
+  if (!directory && info.nNumberOfLinks != 1) {
+    if (diagnostic) *diagnostic = "host identity store contains a hardlinked file";
+    return false;
+  }
+  HostStoreEntrySecurity evaluation{};
+  if (!EvaluateHostStoreEntry(entry.value, directory, &evaluation)) {
+    if (diagnostic) *diagnostic = evaluation.diagnostic;
+    return false;
+  }
+  if (!evaluation.canonical) {
+    if (!evaluation.repairable) {
+      if (diagnostic) *diagnostic = evaluation.diagnostic;
+      return false;
+    }
+    std::string apply_error;
+    if (!ApplySystemPrivateSecurity(entry.value, directory, &apply_error)) {
+      if (diagnostic) *diagnostic = apply_error;
+      return false;
+    }
+    HostStoreEntrySecurity verified{};
+    if (!EvaluateHostStoreEntry(entry.value, directory, &verified) ||
+        !verified.canonical) {
+      if (diagnostic) {
+        *diagnostic =
+            verified.diagnostic.empty()
+                ? "post-repair host identity store verification failed"
+                : verified.diagnostic;
+      }
+      return false;
+    }
+  }
+  if (!directory) return true;
+
+  std::vector<std::wstring> names;
+  alignas(FILE_ID_BOTH_DIR_INFO) BYTE buffer[8192];
+  while (GetFileInformationByHandleEx(entry.value, FileIdBothDirectoryInfo,
+                                      buffer, sizeof(buffer))) {
+    auto* item = reinterpret_cast<FILE_ID_BOTH_DIR_INFO*>(buffer);
+    for (;;) {
+      std::wstring name(item->FileName,
+                        item->FileNameLength / sizeof(wchar_t));
+      if (name != L"." && name != L"..") names.push_back(std::move(name));
+      if (!item->NextEntryOffset) break;
+      item = reinterpret_cast<FILE_ID_BOTH_DIR_INFO*>(
+          reinterpret_cast<BYTE*>(item) + item->NextEntryOffset);
+    }
+  }
+  if (GetLastError() != ERROR_NO_MORE_FILES) {
+    if (diagnostic) {
+      *diagnostic = "cannot enumerate host identity store (Win32=" +
+                    std::to_string(GetLastError()) + ")";
+    }
+    return false;
+  }
+  for (const auto& name : names) {
+    if (!RepairHostStoreTree(path / name, diagnostic)) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool EnsureHostIdentityDirectory(const std::filesystem::path& root,
+                                 std::string* diagnostic) {
+  if (diagnostic) diagnostic->clear();
+  if (root.empty()) {
+    if (diagnostic) *diagnostic = "empty host identity directory";
+    return false;
+  }
+  if (!IsLocalSystemProcess()) {
+    if (diagnostic) *diagnostic = "SYSTEM privileges required";
+    return false;
+  }
+  if (!ParentAllowsSafeTarget(root, diagnostic)) return false;
+  const DWORD attributes = GetFileAttributesW(root.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES) {
+    const DWORD error = GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+      if (diagnostic) {
+        *diagnostic = "cannot inspect host identity directory (Win32=" +
+                      std::to_string(error) + ")";
+      }
+      return false;
+    }
+    // Never depend on the creator's identity or inherited permissions: the
+    // host store belongs to SYSTEM and is created with an explicit DACL.
+    if (!CreateDirectoryIfMissing(root, L"O:SYG:SYD:P(A;OICI;FA;;;SY)",
+                                  diagnostic)) {
+      return false;
+    }
+  } else if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    if (diagnostic) *diagnostic = "host identity path is not a directory";
+    return false;
+  }
+  ScopedHostRepairPrivileges privileges;
+  if (!privileges.active()) {
+    if (diagnostic) {
+      *diagnostic = "cannot enable host identity store repair privileges";
+    }
+    return false;
+  }
+  return RepairHostStoreTree(root, diagnostic);
+}
+
 HANDLE OpenPrivateMachineFile(const std::filesystem::path& root,
                               const std::filesystem::path& path, DWORD access,
                               DWORD sharing, DWORD creation, DWORD flags,

@@ -15,9 +15,11 @@
 #include "updater/update_platform.h"
 #endif
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace crossdesk {
@@ -158,58 +160,73 @@ void ConfigureUpdateHttpClient(httplib::Client& client) {
 }
 
 std::optional<VersionInfo> CheckUpdate() {
-  httplib::Client cli(kManifestOrigin);
+  // The GitHub release endpoint is intermittently unreachable behind some
+  // networks (DNS, TLS or connect timeouts). A scheduled check should ride
+  // over those transient failures instead of reporting a failed update.
+  constexpr int kAttempts = 3;
+  for (int attempt = 0; attempt < kAttempts; ++attempt) {
+    if (attempt > 0) {
+      std::this_thread::sleep_for(std::chrono::seconds(1u << (attempt - 1)));
+    }
 
-  cli.set_connection_timeout(5);
-  cli.set_read_timeout(5);
-  cli.set_write_timeout(5);
-  cli.set_max_timeout(15000);
-  cli.set_follow_location(true);
+    httplib::Client cli(kManifestOrigin);
 
-  ConfigureUpdateHttpClient(cli);
+    cli.set_connection_timeout(5);
+    cli.set_read_timeout(5);
+    cli.set_write_timeout(5);
+    cli.set_max_timeout(15000);
+    cli.set_follow_location(true);
 
-  auto res = cli.Get(kManifestPath);
-  if (res) {
-    if (res->status == 200) {
-      try {
-        const auto manifest = nlohmann::json::parse(res->body);
-        auto info = ParseVersionInfo(manifest);
-        if (info) {
-          info->download_url = kReleasePageUrl;
-#ifndef __OHOS__
-          const auto platform = updater::PlatformKey(
-              updater::ExecutablePath(),
-#if defined(CROSSDESK_PORTABLE)
-              true
-#else
-              false
-#endif
-          );
-          FillDownloadInfo(manifest, platform, &(*info));
-#if !defined(CROSSDESK_PORTABLE)
-          // Signed envelopes remain optional; this fork publishes assets only.
-          info->update_envelope =
-              updater::SignedDownload(manifest.dump(), platform);
-#endif
-#endif
-          LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
-                   info->version, info->release_date, info->patch);
-        } else {
-          LOG_WARN("version.json does not contain a valid version");
-        }
-        return info;
-      } catch (const std::exception& e) {
-        LOG_WARN("Failed to parse version.json: {}", e.what());
-        return std::nullopt;
-      }
-    } else {
+    ConfigureUpdateHttpClient(cli);
+
+    auto res = cli.Get(kManifestPath);
+    if (!res) {
+      LogHttpError(res);
+      continue;
+    }
+    if (res->status != 200) {
       LOG_WARN("Failed to fetch version.json: HTTP status={}", res->status);
+      // Retry only transient server/proxy responses. A missing manifest or a
+      // rejected request stays a definitive failure for this check.
+      if (res->status == 408 || res->status == 429 || res->status >= 500) {
+        continue;
+      }
       return std::nullopt;
     }
-  } else {
-    LogHttpError(res);
-    return std::nullopt;
+    try {
+      const auto manifest = nlohmann::json::parse(res->body);
+      auto info = ParseVersionInfo(manifest);
+      if (info) {
+        info->download_url = kReleasePageUrl;
+#ifndef __OHOS__
+        const auto platform = updater::PlatformKey(
+            updater::ExecutablePath(),
+#if defined(CROSSDESK_PORTABLE)
+            true
+#else
+            false
+#endif
+        );
+        FillDownloadInfo(manifest, platform, &(*info));
+#if !defined(CROSSDESK_PORTABLE)
+        // Signed envelopes remain optional; this fork publishes assets only.
+        info->update_envelope =
+            updater::SignedDownload(manifest.dump(), platform);
+#endif
+#endif
+        LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
+                 info->version, info->release_date, info->patch);
+      } else {
+        LOG_WARN("version.json does not contain a valid version");
+      }
+      return info;
+    } catch (const std::exception& e) {
+      LOG_WARN("Failed to parse version.json: {}", e.what());
+      return std::nullopt;
+    }
   }
+  LOG_WARN("Failed to fetch version.json after {} attempts", kAttempts);
+  return std::nullopt;
 }
 
 }  // namespace crossdesk

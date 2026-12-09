@@ -288,9 +288,16 @@ std::unique_ptr<SharedHostIdentity> SharedHostIdentity::AcquireHost(std::string&
   try {
     Require(IsLocalSystemProcess(), "Machine identity requires SYSTEM");
     RequireMachineDirectory(false);
+    const auto cache = UnattendedDataPath() / L"host";
+    // Older builds ran this host with the console user token and created the
+    // store with a user-only DACL. Adopt that tree before importing, otherwise
+    // the SYSTEM host cannot open it and restarts forever.
+    std::string directory_error;
+    if (!unattended_detail::EnsureHostIdentityDirectory(cache, &directory_error))
+      throw std::runtime_error(
+          "Cannot prepare the host identity directory: " + directory_error);
     HANDLE lease = Lock(L"identity-owner.lock");
     Require(lease != INVALID_HANDLE_VALUE, "Machine identity is already in use");
-    const auto cache = UnattendedDataPath() / L"host";
     auto result = std::unique_ptr<SharedHostIdentity>(
         new SharedHostIdentity(cache, cache / L"trusted-devices", lease, false));
     result->Import();

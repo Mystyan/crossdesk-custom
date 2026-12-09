@@ -50,6 +50,14 @@ bool RepairPrivateDirectory(const std::filesystem::path& root, bool create,
                             std::string* diagnostic = nullptr,
                             bool* repaired = nullptr);
 
+// The unattended host store lives below the machine directory and must end up
+// private to SYSTEM. A missing store is created with an explicit SYSTEM-only
+// protected DACL instead of inheriting the creator's identity. A legacy store
+// created by older builds that ran the host with the console user token is
+// adopted: every non-reparse entry is re-owned by SYSTEM and restricted to it.
+bool EnsureHostIdentityDirectory(const std::filesystem::path& root,
+                                 std::string* diagnostic = nullptr);
+
 // Both owner and DACL are restricted to policy.trusted_sids, including
 // WRITE_DAC access from a filtered token belonging to the file's creator.
 HANDLE OpenPrivateMachineFile(const std::filesystem::path& root,
