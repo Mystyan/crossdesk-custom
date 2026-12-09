@@ -747,9 +747,10 @@ class ScopedHostRepairPrivileges {
       request.items[i].Attributes = SE_PRIVILEGE_ENABLED;
     }
     DWORD previous_size = sizeof(previous);
+    const DWORD request_size = sizeof(request);
     if (!AdjustTokenPrivileges(
             token_, FALSE, reinterpret_cast<TOKEN_PRIVILEGES*>(&request),
-            sizeof(request), reinterpret_cast<TOKEN_PRIVILEGES*>(&previous),
+            request_size, reinterpret_cast<TOKEN_PRIVILEGES*>(&previous),
             &previous_size) ||
         GetLastError() != ERROR_SUCCESS) {
       CloseHandle(token_);
