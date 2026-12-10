@@ -20,6 +20,18 @@ package("libnice")
         "4da37e42ebe8f02229c704e83e002747b483acca09b0fc7d0c5233783d87c1dc")
     add_patches("0.1.24", path.join(os.scriptdir(), "patches", "relay_diagnostics_0.1.24.patch"),
         "768eaf00e5e0c9c0a8ca4b00af3a3fba5ce6ec92708ef7904dae4dea388d6981")
+    add_patches("0.1.24", path.join(os.scriptdir(), "patches", "turn_udp_route_0.1.24.patch"),
+        "13a325a6a178dde1aaa75181e21213530c9e794c52d5f74a592365191714d087")
+    add_patches("0.1.24", path.join(os.scriptdir(), "patches", "relay_protocol_0.1.24.patch"),
+        "835f3f747d294e5c337e8ee602e1d806bab4a25f193c9b9b27d52b7e90fd4816")
+    add_patches("0.1.24", path.join(os.scriptdir(), "patches", "turn_channel_bind_0.1.24.patch"),
+        "6493c258143c6a34e34aa78d046959d10c83c2da5db509768ec883feeebf9daf")
+    add_patches("0.1.24", path.join(os.scriptdir(), "patches", "proxy_turn_0.1.24.patch"),
+        "cb1baa00bcd7088f72dd50cb04c07df6d1fd45a38d6c5060b0c321ffbd21c6d5")
+    add_configs("proxy_turn_tls_v2", {description = "Preserve TURN authority through TCP proxies", default = true, type = "boolean", readonly = true})
+    add_configs("turn_channel_bind", {description = "Bound TURN channel renewal and authentication retries", default = true, type = "boolean", readonly = true})
+    add_configs("relay_protocol", {description = "Report the selected local TURN transport", default = true, type = "boolean", readonly = true})
+    add_configs("turn_udp_system_route_revision", {description = "Component-scoped TURN UDP gathering and relay transport selection", default = "3", type = "string", readonly = true})
     if is_plat("windows", "linux", "macosx") then
         add_patches("0.1.24", path.join(os.scriptdir(), "patches", "desktop_wired_preference_0.1.24.patch"),
             "d1db779e29c029209720905a21f1c397b1cd14455fa1f846a9eea416773d1b18")
@@ -30,6 +42,9 @@ package("libnice")
     add_configs("relay_upgrade_periodic", {description = "Repeat direct-check windows for the lifetime of a relay session", default = true, type = "boolean", readonly = true})
     if is_plat("macosx") then
         add_frameworks("SystemConfiguration", "CoreFoundation")
+    end
+    if is_plat("windows") then
+        add_configs("windows_tun_filter_revision", {description = "Filter Windows ICE candidates by adapter name, driver and address", default = "1", type = "string", readonly = true})
     end
     add_configs("relay_ready_revision", {description = "Nominated relay readiness and blocker diagnostics", default = "2", type = "string", readonly = true})
     add_configs("direct_peer_ipv6", {description = "Pinned IPv6 peer and link-local scope", default = true, type = "boolean", readonly = true})
@@ -52,6 +67,13 @@ package("libnice")
     end
 
     add_configs("include_virtual_interfaces", {description = "Gather candidates from VPN/TUN interfaces", default = false, type = "boolean"})
+
+    on_load(function (package)
+        if package:is_plat("windows") and not package:config("include_virtual_interfaces") then
+            package:add("patches", "0.1.24", path.join(os.scriptdir(), "patches", "windows_tun_filter_0.1.24.patch"),
+                "08095af9205f716f1cfcbc5cbfb8588481fdf2a9332bddc1fd7d016a53166f08")
+        end
+    end)
 
     on_install(function (package)
         -- libnice 0.1.24 still requests the older pkg-config API name.
@@ -77,8 +99,11 @@ package("libnice")
         }
 
         if not package:config("include_virtual_interfaces") then
-            table.insert(configs,
-                "-Dignored-network-interface-prefix=docker,veth,virbr,vnet,utun,tun,tap,wg,Wintun,WireGuard,Tailscale,tailscale,ZeroTier,zerotier")
+            local prefixes = "docker,veth,virbr,vnet,utun,tun,tap,wg,Wintun,WireGuard,Tailscale,tailscale,ZeroTier,zerotier"
+            if package:is_plat("windows") then
+                prefixes = prefixes .. ",Meta Tunnel,Mihomo,Clash,sing-tun"
+            end
+            table.insert(configs, "-Dignored-network-interface-prefix=" .. prefixes)
         end
 
         if package:is_plat("macosx", "iphoneos") then

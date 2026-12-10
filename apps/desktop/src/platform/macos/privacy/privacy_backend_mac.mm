@@ -7,8 +7,6 @@
 #include <chrono>
 #include <deque>
 #include <functional>
-#include <cstdlib>
-#include <libproc.h>
 #include <mutex>
 #include <utility>
 #include <unistd.h>
@@ -16,8 +14,8 @@
 #include "privacy_backend.h"
 #include "privacy_capture_state.h"
 #include "privacy_cover_view.h"
+#include "privacy_display_off.h"
 #include "privacy_cursor_mac.h"
-#include "rd_log.h"
 #include "../input/mac_injected_event.h"
 
 // These windows never take keyboard focus. Remote clicks pass through them;
@@ -50,11 +48,12 @@ void RequireNewFilterLocked() {
   capture_state.filter_deadline = Clock::now() + std::chrono::seconds(3);
 }
 
-void PublishCovers(std::vector<uint32_t> windows, uint32_t cursor_window = 0) {
+void PublishCovers(std::vector<uint32_t> windows, uint32_t cursor_window = 0, uint32_t target = 0) {
   {
     std::lock_guard lock(capture_mutex);
     capture_state.excluded_windows = std::move(windows);
     capture_state.cursor_window = cursor_window;
+    capture_state.display_off_target = target;
     RequireNewFilterLocked();
   }
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -137,7 +136,8 @@ void SyncPrivacyDisplays(WindowState& state, NSArray<NSScreen*>* screens) {
       state.failure = "Could not load the CrossDesk privacy screen logo";
       return;
     }
-    auto* cover = MakePanel(frame, CGWindowLevelForKey(kCGScreenSaverWindowLevelKey) + 1);
+    // Cover high-level input method panels while keeping the system cursor plane above us.
+    auto* cover = MakePanel(frame, CGWindowLevelForKey(kCGCursorWindowLevelKey) - 1);
     cover.contentView = content;
     cover.alphaValue = state.covers_shown ? 1 : 0;
     [cover orderFrontRegardless];
@@ -157,25 +157,6 @@ void SyncPrivacyDisplays(WindowState& state, NSArray<NSScreen*>* screens) {
       covers.push_back(static_cast<uint32_t>(m.cover.windowNumber));
     PublishCovers(std::move(covers), state.cursor.WindowId());
   }
-}
-
-bool IsSystemCursorPlane(NSDictionary* info, CGRect bounds) {
-  const auto layer = [info[(__bridge NSString*)kCGWindowLayer] intValue];
-  // WindowServer's cursor plane also carries small recording indicators.
-  // Validate both its geometry and executable identity before ignoring it.
-  if (layer != CGWindowLevelForKey(kCGCursorWindowLevelKey) ||
-      bounds.size.width <= 0 || bounds.size.height <= 0 ||
-      bounds.size.width > 512 || bounds.size.height > 512)
-    return false;
-  char executable[PROC_PIDPATHINFO_MAXSIZE]{};
-  const auto pid = [info[(__bridge NSString*)kCGWindowOwnerPID] intValue];
-  static const std::string system_executable = [] {
-    char resolved[PROC_PIDPATHINFO_MAXSIZE]{};
-    return realpath("/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
-                    resolved) ? std::string(resolved) : std::string();
-  }();
-  return proc_pidpath(pid, executable, sizeof(executable)) > 0 &&
-      !system_executable.empty() && system_executable == executable;
 }
 
 std::string CoverageFailure(WindowState& state) {
@@ -209,37 +190,15 @@ std::string CoverageFailure(WindowState& state) {
     if (!m.cover.visible || !m.cover.isOnActiveSpace ||
         !NSEqualRects(m.cover.frame, m.frame) || m.cover.alphaValue != 1.0)
       return "Privacy cover is not visible across the display";
+
+    // WindowServer must still have the cover on screen, even if another
+    // window is in front of it.
+    NSArray<NSDictionary*>* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionIncludingWindow, static_cast<CGWindowID>(m.cover.windowNumber)));
+    if (![windows.firstObject[(__bridge NSString*)kCGWindowIsOnscreen] boolValue])
+      return "Privacy cover disappeared; privacy screen unavailable";
   }
 
-  NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-      kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
-      kCGNullWindowID));
-  if (!windows) return "Unable to verify macOS privacy window order";
-  for (const auto& m : monitors) {
-    bool found = false;
-    for (NSDictionary* info in windows) {
-      const auto window = [info[(__bridge NSString*)kCGWindowNumber] unsignedIntValue];
-      if (window == m.cover.windowNumber) { found = true; break; }
-      if ([info[(__bridge NSString*)kCGWindowAlpha] doubleValue] <= 0) continue;
-      CGRect bounds{};
-      if (!CGRectMakeWithDictionaryRepresentation(
-              (__bridge CFDictionaryRef)info[(__bridge NSString*)kCGWindowBounds], &bounds))
-        return "Unable to verify a window above the privacy cover";
-      if (CGRectIntersectsRect(bounds, m.bounds)) {
-        if (IsSystemCursorPlane(info, bounds)) continue;
-        LOG_WARN("macOS privacy overlap: window={}, pid={}, layer={}, alpha={}, "
-                 "bounds=({}, {}, {}, {}), cover={}, cover_level={}",
-                 window,
-                 [info[(__bridge NSString*)kCGWindowOwnerPID] intValue],
-                 [info[(__bridge NSString*)kCGWindowLayer] intValue],
-                 [info[(__bridge NSString*)kCGWindowAlpha] doubleValue],
-                 bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height,
-                 m.cover.windowNumber, m.cover.level);
-        return "A system or application window overlaps the privacy cover; privacy screen unavailable";
-      }
-    }
-    if (!found) return "Privacy cover disappeared; privacy screen unavailable";
-  }
   return {};
 }
 
@@ -258,20 +217,21 @@ class MacPrivacyBackend final : public PrivacyBackend {
     CFRelease(wake_source_);
     CFRelease(loop_);
   }
-  PrivacyCapabilities Query() override {
+  PrivacyCapabilities Query() override { return QueryForMode(false); }
+  PrivacyCapabilities QueryForMode(bool display_off) override {
     if (@available(macOS 14.0, *)) {
       if (!CGPreflightScreenCaptureAccess())
         return {false, false, "Grant Screen Recording permission to use privacy screen"};
       if (!AXIsProcessTrusted())
         return {false, false, "Grant Accessibility permission to protect local input and enable local recovery"};
-      if (!MacPrivacyCursor::Supported())
+      if (!display_off && !MacPrivacyCursor::Supported())
         return {false, false, "Background cursor control unavailable on this macOS version"};
       return {true, true, "macOS privacy screen available (ScreenCaptureKit)"};
     }
     return {false, false, "Privacy screen requires macOS 14 or newer"};
   }
   bool Enable(bool block_input, const PrivacyScreenText& text, std::string& error) override {
-    const auto caps = Query();
+    const auto caps = QueryForMode(text.display_off);
     if (!caps.overlay) { error = caps.reason; return false; }
     block_input_ = block_input;
     allow_local_unlock_ = text.allow_local_unlock;
@@ -292,6 +252,11 @@ class MacPrivacyBackend final : public PrivacyBackend {
     if (!tap_source_) { error = "Cannot create macOS privacy input run loop"; return false; }
     CFRunLoopAddSource(loop_, tap_source_, kCFRunLoopDefaultMode);
     CGEventTapEnable(tap_, true);
+    if (text.display_off) {
+      if (!display_off_.Start(error)) return false;
+      PublishCovers({}, 0, display_off_.target());
+      return true;
+    }
     {
       std::lock_guard lock(state_->mutex);
       state_->recovered = false;
@@ -330,6 +295,10 @@ class MacPrivacyBackend final : public PrivacyBackend {
     });
   }
   void Recover() override {
+    if (display_off_.target()) {
+      display_off_.Stop();
+      PublishCovers({});
+    }
     if (tap_) { CGEventTapEnable(tap_, false); CFMachPortInvalidate(tap_); }
     if (tap_source_) {
       CFRunLoopRemoveSource(loop_, tap_source_, kCFRunLoopDefaultMode);
@@ -359,7 +328,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
   }
   bool IsRecovered() const override {
     std::lock_guard lock(state_->mutex);
-    return state_->recovered && !tap_;
+    return state_->recovered && !tap_ && !display_off_.target();
   }
   bool RecoveryPending() const override {
     std::lock_guard lock(state_->mutex);
@@ -369,6 +338,18 @@ class MacPrivacyBackend final : public PrivacyBackend {
     if (emergency_) { emergency_ = false; return {{}, true}; }
     if (tap_ && (tap_failed_ || !CGEventTapIsEnabled(tap_) || !AXIsProcessTrusted()))
       return {"Local input protection interrupted; privacy screen unavailable", false};
+    if (display_off_.target()) {
+      const auto now = Clock::now();
+      if (now >= next_isolation_check_) {
+        next_isolation_check_ = now + std::chrono::milliseconds(100);
+        if (!display_off_.Healthy()) return {"Physical display isolation was lost", false};
+      }
+      const auto capture = GetMacPrivacyCaptureState();
+      const bool ready = capture.applied_revision == capture.revision;
+      if (!ready && now > capture.filter_deadline + std::chrono::seconds(7))
+        return {"ScreenCaptureKit could not capture the privacy display", false};
+      return {{}, false, ready};
+    }
     auto state = state_;
     std::lock_guard lock(state->mutex);
     if (state->recovered || state->recovering) return {};
@@ -440,6 +421,8 @@ class MacPrivacyBackend final : public PrivacyBackend {
     }
     return self->block_input_ ? nullptr : event;
   }
+  MacPrivacyDisplayOff display_off_;
+  Clock::time_point next_isolation_check_{};
   std::shared_ptr<WindowState> state_;
   CFRunLoopRef loop_ = nullptr;
   CFRunLoopSourceRef wake_source_ = nullptr;
@@ -464,6 +447,16 @@ void FlushMacPrivacyTasks() {
 MacPrivacyCaptureState GetMacPrivacyCaptureState() {
   std::lock_guard lock(capture_mutex);
   return capture_state;
+}
+std::optional<uint64_t> MacDisplayWindowCaptureRevision(bool privacy_engaged) {
+  std::lock_guard lock(capture_mutex);
+  // Display-off privacy exposes only the isolated virtual desktop. Physical
+  // display streams can coexist with privacy once the main cover filter is ready.
+  if (capture_state.display_off_target ||
+      (privacy_engaged && (capture_state.excluded_windows.empty() ||
+                           capture_state.applied_revision != capture_state.revision)))
+    return std::nullopt;
+  return capture_state.revision;
 }
 void InvalidateMacPrivacyCaptureFilter() {
   std::lock_guard lock(capture_mutex);

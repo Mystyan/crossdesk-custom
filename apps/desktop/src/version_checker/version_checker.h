@@ -9,6 +9,8 @@
 
 #include <nlohmann/json_fwd.hpp>
 #include <app_version.h>
+#include <variant>
+#include "network/https_proxy.h"
 
 namespace httplib {
 class Client;
@@ -16,8 +18,13 @@ class Client;
 
 namespace crossdesk {
 
+inline constexpr char kUpdateServerHost[] = "version.crossdesk.cn";
+enum class UpdateCheckError { Failed, CertificateVerification };
+using UpdateCheckResult = std::variant<UpdateCheckError, VersionInfo>;
+
 std::optional<VersionInfo> ParseVersionInfo(const nlohmann::json& json);
-std::optional<VersionInfo> CheckUpdate();
+UpdateCheckResult CheckUpdate();
+UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy);
 
 // Applies the platform TLS trust store to update HTTP clients.
 void ConfigureUpdateHttpClient(httplib::Client& client);

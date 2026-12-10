@@ -107,7 +107,8 @@ class IceTransportController
 
   uint32_t AddVideoSendChannel(const std::string& channel_name);
   uint32_t GetVideoRtxSsrc(const std::string& channel_name);
-  uint32_t AddAudioSendChannel(const std::string& channel_name);
+  uint32_t AddAudioSendChannel(const std::string& channel_name,
+                               MiniRtcAudioContentType content_type);
   uint32_t AddDataSendChannel(const std::string& channel_name, bool reliable);
 
   uint32_t AddVideoReceiveChannel(const std::string& channel_name,
@@ -132,6 +133,7 @@ class IceTransportController
   int UpdateVideoSettings(MiniRtcVideoQuality quality, int frame_rate,
                           MiniRtcVideoDegradationPreference preference);
 
+  int RequestRemoteVideoKeyFrame(const std::string& channel_name);
   void FullIntraRequest();
   void FullIntraRequest(const std::string& channel_name) {
     if (channel_name.empty()) {
@@ -145,7 +147,7 @@ class IceTransportController
   void FullIntraRequestAllVideoStreams();
 
   void UpdateNetworkAvaliablity(bool network_available);
-  void SetRelayPath(bool relay_path);
+  void SetRelayPath(bool relay_path, bool host_direct_path = false);
 
   int DecryptIncomingPacket(uint8_t* buffer, int* size, uint32_t* out_ssrc);
 
@@ -250,6 +252,7 @@ class IceTransportController
     std::optional<uint32_t> rtx_ssrc;
     StreamType type;
     StreamDirection direction;
+    MiniRtcAudioContentType audio_content_type = MiniRtcAudioContentType::Speech;
 
     std::optional<int> target_width;
     std::optional<int> target_height;
@@ -305,6 +308,7 @@ class IceTransportController
     std::optional<int> mapped_target_height;
     bool resolution_upgrade_network_blocked = false;
     bool freeze_resolution = false;
+    int64_t last_static_detail_refresh_ms = -1;
     bool static_content_candidate = false;
     bool static_content_candidate_initialized = false;
     int64_t static_content_candidate_since_ms = 0;
@@ -350,6 +354,7 @@ class IceTransportController
     std::atomic<uint64_t> pacer_rejected_expected_queue_only_total{0};
     std::atomic<uint64_t> pacer_rejected_oldest_wait_only_total{0};
     std::atomic<uint64_t> pacer_rejected_both_total{0};
+    bool encode_frame_queued = false;  // Protected by stream_senders_mutex_.
     std::atomic<uint64_t> encode_queue_dropped_frame_total{0};
     int64_t frame_admission_window_started_ms = 0;
     uint64_t frame_admission_window_capture_start = 0;
@@ -624,6 +629,7 @@ class IceTransportController
   std::atomic<bool> media_transport_ready_{false};
   // -1 means ICE has not selected a pair yet, 0 direct, 1 relay.
   std::atomic<int> relay_path_state_{-1};
+  std::atomic<int> host_direct_path_state_{-1};
   uint64_t cc_route_id_ = 0;      // Accessed only on task_queue_cc_.
   double cwnd_reduce_ratio_ = 0;  // Protected by stream_senders_mutex_.
   std::atomic<int64_t> video_transport_bitrate_bps_{MINIRTC_INIT_BITRATE};

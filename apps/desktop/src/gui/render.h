@@ -11,13 +11,16 @@
 
 namespace crossdesk {
 
+class ConfigCenter;
 class GuiApplication;
+class UnattendedPower;
 
 // Stable application-facing facade. The Slint application and feature
 // controllers remain private implementation details.
 class Render {
 public:
   Render();
+  explicit Render(std::unique_ptr<ConfigCenter> config);
   ~Render();
 
   Render(const Render &) = delete;
@@ -25,7 +28,7 @@ public:
 
   int Run(bool login_launch = false);
 #ifdef _WIN32
-  int RunUnattended(void* stop_event, void* heartbeat);
+  int RunUnattended(void* stop_event, UnattendedPower& power);
 #endif
 
 private:

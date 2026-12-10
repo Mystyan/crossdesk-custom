@@ -415,13 +415,34 @@ bool LoadMacSystemAnchorCertificates(SSL_CTX* ssl_ctx) {
 #endif
 
 bool IsTrustError(int error) {
-  return error == X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN ||
+  return error == X509_V_ERR_HOSTNAME_MISMATCH ||
+         error == X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN ||
          error == X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT ||
          error == X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY ||
          error == X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE;
 }
 
 }  // namespace
+
+void* WsClient::CreateTurnTlsContext() {
+  auto ctx = SSL_CTX_new(TLS_client_method());
+  if (!ctx) return nullptr;
+  try {
+    LoadTlsSystemRootCertificates(ctx);
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, [](int verified, X509_STORE_CTX* store) -> int {
+      if (verified) return 1;
+      auto* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+      const char* name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+      return name && VerifyTlsWithSystemTrust(store, std::string("wss://") + name);
+    });
+#endif
+    return ctx;
+  } catch (...) {
+    SSL_CTX_free(ctx);
+    return nullptr;
+  }
+}
 
 void WsClient::LoadTlsSystemRootCertificates(SSL_CTX* ssl_ctx) {
   if (!ssl_ctx) {

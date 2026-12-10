@@ -16,6 +16,8 @@
 #include <thread>
 
 #include "common.h"
+#include "ice_route.h"
+#include "lan_low_latency_policy.h"
 #include "log.h"
 #include "rtp_extension_negotiation.h"
 #include "rtp_fec.h"
@@ -53,6 +55,23 @@ const char* CandidateTransportName(NiceCandidateTransport transport) {
       return "tcp-so";
   }
   return "unknown";
+}
+
+const char* CandidateRelayProtocol(const NiceCandidate* candidate)
+{
+    NiceRelayType type;
+    if (!nice_candidate_relay_type(candidate, &type)) {
+        return "";
+    }
+    switch (type) {
+        case NICE_RELAY_TYPE_TURN_UDP:
+            return "UDP";
+        case NICE_RELAY_TYPE_TURN_TCP:
+            return "TCP";
+        case NICE_RELAY_TYPE_TURN_TLS:
+            return "TLS";
+    }
+    return "";
 }
 
 std::string CandidateAddress(const NiceAddress& address) {
@@ -376,7 +395,6 @@ int IceTransport::SetLocalCapabilities(
     int video_frame_rate,
     MiniRtcVideoDegradationPreference video_degradation_preference,
     rtp::PAYLOAD_TYPE prefered_video_payload_type,
-    bool force_video_codec,
     std::vector<int>& video_payload_types,
     std::vector<int>& audio_payload_types,
     StartingBitrates starting_bitrates, bool disable_receiver_padding_probing,
@@ -395,7 +413,6 @@ int IceTransport::SetLocalCapabilities(
   video_frame_rate_ = NormalizeVideoFrameRate(video_frame_rate);
   video_degradation_preference_ = video_degradation_preference;
   prefered_video_payload_type_ = prefered_video_payload_type;
-  force_video_codec_ = force_video_codec;
   support_video_payload_types_ = video_payload_types;
   support_audio_payload_types_ = audio_payload_types;
   support_data_payload_types_ = {rtp::PAYLOAD_TYPE::DATA};
@@ -405,6 +422,7 @@ int IceTransport::SetLocalCapabilities(
 int IceTransport::InitIceTransmission(
     const IceServerConfiguration& ice_config) {
   if (!direct_policy_.enabled() && !ice_config.Fresh()) return -1;
+  using_network_proxy_ = static_cast<bool>(ice_config.proxy);
   ice_agent_ = std::make_unique<IceAgent>(
       offer_peer_, use_trickle_ice_, use_reliable_ice_, turn_mode_,
       enable_srtp_, ice_config, direct_policy_);
@@ -689,13 +707,20 @@ void IceTransport::FinalizeLocalGathering() {
     if (ice_ws_transport_) {
       ice_ws_transport_->Send(message.dump());
     }
+  }
+
+  if (using_network_proxy_ && relay_count == 0) {
+    LOG_WARN("Proxy TURN gathering completed without a relay candidate");
+    on_ice_status_change_("proxy_relay_unavailable", remote_user_id_);
     return;
   }
 
-  if (offer_peer_) {
-    SendOffer();
-  } else {
-    SendAnswer();
+  if (!use_trickle_ice_) {
+    if (offer_peer_) {
+      SendOffer();
+    } else {
+      SendAnswer();
+    }
   }
 }
 
@@ -718,17 +743,30 @@ void IceTransport::OnNewSelectedPair(NiceAgent* agent, guint stream_id,
            CandidateTransportName(local->transport),
            CandidateTypeName(remote->type),
            CandidateTransportName(remote->transport));
+  LOG_INFO("Selected local TURN transport: {}", CandidateRelayProtocol(local));
   const auto local_address = CandidateAddress(local->addr);
   const auto remote_address = CandidateAddress(remote->addr);
   LOG_DEBUG("Selected ICE addresses: local={} remote={}", local_address, remote_address);
+  char local_ip[NICE_ADDRESS_STRING_LEN] = {};
+  char remote_ip[NICE_ADDRESS_STRING_LEN] = {};
+  nice_address_to_string(&local->addr, local_ip);
+  nice_address_to_string(&remote->addr, remote_ip);
   const bool relay = local->type == NICE_CANDIDATE_TYPE_RELAYED ||
                      remote->type == NICE_CANDIDATE_TYPE_RELAYED;
+  const bool host_direct =
+      !relay && local->type == NICE_CANDIDATE_TYPE_HOST &&
+      remote->type == NICE_CANDIDATE_TYPE_HOST &&
+      local->transport == NICE_CANDIDATE_TRANSPORT_UDP &&
+      remote->transport == NICE_CANDIDATE_TRANSPORT_UDP &&
+      LanLowLatencyPolicy::IsLanAddressPair(local_ip, remote_ip) &&
+      IsOnLinkIceRoute(local->addr.s.addr, remote->addr.s.addr);
   TraversalType previous;
   {
     std::lock_guard lock(selected_pair_mutex_);
     previous = traversal_type_;
     traversal_type_ = relay ? TraversalType::TRelay : TraversalType::TP2P;
     local_endpoint_ = relay ? "" : local_address;
+    relay_protocol_ = CandidateRelayProtocol(local);
     remote_endpoint_ = relay ? "" : remote_address;
   }
   if (on_selected_route_ && previous != (relay ? TraversalType::TRelay : TraversalType::TP2P))
@@ -757,7 +795,7 @@ void IceTransport::OnNewSelectedPair(NiceAgent* agent, guint stream_id,
     // and outstanding exchanges from the previous path, even for P2P -> P2P.
     receiver_rtt_.Reset();
     ice_transport_controller_->ResetTransportClockOffset();
-    ice_transport_controller_->SetRelayPath(relay);
+    ice_transport_controller_->SetRelayPath(relay, host_direct);
   }
   MiniRtcNetTrafficStats net_traffic_stats{};
   net_traffic_stats.srtp_active = ice_transport_controller_ &&
@@ -772,6 +810,7 @@ void IceTransport::ReportNetworkStats(MiniRtcNetTrafficStats& stats) {
   {
     std::lock_guard lock(selected_pair_mutex_);
     mode = static_cast<MiniRtcTraversalMode>(traversal_type_);
+    std::snprintf(stats.relay_protocol, sizeof(stats.relay_protocol), "%s", relay_protocol_.c_str());
     std::snprintf(stats.local_endpoint, sizeof(stats.local_endpoint), "%s",
                   local_endpoint_.c_str());
     std::snprintf(stats.remote_endpoint, sizeof(stats.remote_endpoint), "%s",
@@ -1319,8 +1358,9 @@ int IceTransport::AddVideoStream(const std::string& stream_id) {
   return 0;
 }
 
-int IceTransport::AddAudioStream(const std::string& stream_id) {
-  audio_stream_ids_.push_back(stream_id);
+int IceTransport::AddAudioStream(const std::string& stream_id,
+                                 MiniRtcAudioContentType content_type) {
+  audio_stream_ids_.emplace_back(stream_id, content_type);
   return 0;
 }
 
@@ -1346,9 +1386,9 @@ void IceTransport::AppendLocalSenderSsrcAttributes(
     }
   }
 
-  for (const auto& stream_id : audio_stream_ids_) {
+  for (const auto& [stream_id, content_type] : audio_stream_ids_) {
     const uint32_t ssrc =
-        ice_transport_controller_->AddAudioSendChannel(stream_id);
+        ice_transport_controller_->AddAudioSendChannel(stream_id, content_type);
     audio_senders_ssrc_[stream_id] = ssrc;
     audio_attributes +=
         "a=ssrc:" + std::to_string(ssrc) + " name:" + stream_id + "\n";
@@ -1369,9 +1409,7 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
   // Advertise every codec this peer can use, highest first (AV1 > H.265 >
   // H.264). A forced controller request still lists all formats so the
   // controlled peer can fall back when it does not support the requested one.
-  const int max_rank = force_video_codec_
-                           ? VideoPayloadRank(rtp::AV1)
-                           : VideoPayloadRank(prefered_video_payload_type_);
+  const int max_rank = VideoPayloadRank(prefered_video_payload_type_);
   const bool supports_av1 = ContainsPayload(support_video_payload_types_, rtp::AV1);
   const bool offer_hevc =
       max_rank >= VideoPayloadRank(rtp::H265) &&
@@ -1424,11 +1462,6 @@ int IceTransport::AppendLocalCapabilitiesToOffer() {
     video_ssrc_lines += BuildVideoTransportAttributes(rtp::H265, true, true, true, false);
     if (prefered_video_payload_type_ == rtp::H265)
       video_ssrc_lines += "a=x-minirtc-prefer-h265\n";
-  }
-  if (force_video_codec_ &&
-      ContainsPayload(ordered_payloads, prefered_video_payload_type_)) {
-    video_ssrc_lines += std::string(kVideoForceAttribute) +
-                        std::to_string(prefered_video_payload_type_) + "\n";
   }
   std::string audio_ssrc_lines =
       BuildLocalAbsoluteSendTimeExtmap({audio_abs_send_time_ext_id_,
@@ -1854,25 +1887,14 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
   }
 
   int chosen = 0;
-  bool chosen_by_force = false;
-  if (force_video_codec_ &&
-      ContainsPayload(common, static_cast<int>(prefered_video_payload_type_))) {
-    chosen = static_cast<int>(prefered_video_payload_type_);
-    chosen_by_force = true;
-    if (remote_forced_payload && *remote_forced_payload != chosen)
-      LOG_WARN("Local forced video codec [{}] overrides remote request [{}]",
-               chosen, *remote_forced_payload);
-  } else if (remote_forced_payload &&
-             ContainsPayload(common, *remote_forced_payload)) {
+  if (remote_forced_payload &&
+      ContainsPayload(common, *remote_forced_payload)) {
     // The controller may be the offerer (direct IP / LAN); honour its request
     // when this peer really supports that format.
     chosen = *remote_forced_payload;
-    chosen_by_force = true;
   }
   if (!chosen) {
-    const int max_rank = force_video_codec_
-                             ? VideoPayloadRank(rtp::AV1)
-                             : VideoPayloadRank(prefered_video_payload_type_);
+    const int max_rank = VideoPayloadRank(prefered_video_payload_type_);
     int best = 0;
     for (int pt : common) {
       const int rank = VideoPayloadRank(pt);
@@ -1881,13 +1903,8 @@ bool IceTransport::NegotiateVideoPayloadType(const std::string& remote_sdp) {
     }
     chosen = best != 0 ? best : common.front();
   }
-  if (force_video_codec_ && !chosen_by_force) {
-    LOG_WARN(
-        "Forced video codec [{}] is not supported by the peer; using [{}]",
-        static_cast<int>(prefered_video_payload_type_), chosen);
-  }
   negotiated_video_pt_ = static_cast<rtp::PAYLOAD_TYPE>(chosen);
-  LOG_INFO("negotiated video pt [{}] (forced={})", chosen, chosen_by_force);
+  LOG_INFO("negotiated video pt [{}]", chosen);
   return true;
 }
 
@@ -2029,6 +2046,11 @@ int IceTransport::SendVideoFrame(const MiniRtcVideoFrame* video_frame,
   }
 
   return -1;
+}
+
+int IceTransport::RequestRemoteVideoKeyFrame(const std::string& stream_name) {
+  return ice_transport_controller_
+      ? ice_transport_controller_->RequestRemoteVideoKeyFrame(stream_name) : -1;
 }
 
 int IceTransport::RequestVideoKeyFrame(const std::string& stream_name) {

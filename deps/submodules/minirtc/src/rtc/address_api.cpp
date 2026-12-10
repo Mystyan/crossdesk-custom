@@ -1,6 +1,6 @@
 #include "minirtc.h"
 #include "direct_address.h"
-#include "signal_server_address.h"
+#include "network_proxy.h"
 
 #include <cstring>
 
@@ -19,6 +19,30 @@ int MiniRtcParseSignalServerAddress(const char* input, size_t input_size,
     return 0;
   } catch (...) { return -1; }
 }
+
+namespace {
+int NormalizeProxy(const char* input, size_t size, char* output, size_t capacity,
+                   bool allow_socks) {
+  if (!input || !output || !capacity) return -1;
+  try {
+    const auto proxy = minirtc::ParseNetworkProxy({input, size});
+    if (!proxy || (proxy->socks5 && !allow_socks)) return -1;
+    const auto url = proxy->Url();
+    if (url.size() >= capacity) return -1;
+    std::memcpy(output, url.c_str(), url.size() + 1);
+    return 0;
+  } catch (...) { return -1; }
+}
+}  // namespace
+
+int MiniRtcNormalizeSignalingProxy(const char* input, size_t size, char* output, size_t capacity) {
+  return NormalizeProxy(input, size, output, capacity, false);
+}
+
+int MiniRtcNormalizeNetworkProxy(const char* input, size_t size, char* output, size_t capacity) {
+  return NormalizeProxy(input, size, output, capacity, true);
+}
+
 int MiniRtcNormalizeDirectAddress(const char* input, size_t input_size,
                                  char* output, size_t output_capacity) {
   if (!input || !output) return -1;

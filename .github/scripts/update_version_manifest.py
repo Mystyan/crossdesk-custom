@@ -3,6 +3,7 @@
 
 import argparse
 import datetime
+import http.client
 import json
 from pathlib import Path
 import re
@@ -10,12 +11,17 @@ import hashlib
 import os
 import subprocess
 import tempfile
+import time
+import urllib.error
+import urllib.request
 
 
 DOWNLOAD_BASE = "https://downloads.crossdesk.cn/"
 ARTIFACTS = {
     "windows-x64": ("win-x64", "exe"),
+    "windows-x86": ("win-x86", "exe"),
     "windows-x64-portable": ("win-x64-portable", "zip"),
+    "windows-x86-portable": ("win-x86-portable", "zip"),
     "macos-x64": ("macos-x64", "pkg"),
     "macos-arm64": ("macos-arm64", "pkg"),
     "linux-amd64": ("linux-amd64", "deb"),
@@ -136,6 +142,26 @@ def artifact_downloads(directory):
     return downloads
 
 
+def verify_downloads(downloads):
+    """Check that the public download URLs serve the staged files' full sizes."""
+    for download in downloads.values():
+        request = urllib.request.Request(download["url"], method="HEAD")
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    length = response.headers.get("Content-Length")
+                    if response.status != 200 or length != str(download["size"]):
+                        raise ValueError(f"HTTP {response.status}, Content-Length {length!r}, "
+                                         f"expected HTTP 200 and {download['size']} bytes")
+                break
+            except (OSError, http.client.HTTPException, ValueError) as error:
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
+                if attempt == 2:
+                    raise RuntimeError(f"Download not ready: {request.full_url}: {error}") from error
+                time.sleep(2 ** (attempt + 1))
+
+
 def merge_release(current, tag, name, notes, downloads, published_date=None):
     if not isinstance(current, dict) or not isinstance(current.get("downloads"), dict):
         raise ValueError("Current version.json must contain a downloads object")
@@ -190,13 +216,15 @@ def main():
     parser.add_argument("--current", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--artifacts", required=True, type=Path)
+    parser.add_argument("--verify-downloads", action="store_true",
+                        help="Check public download availability and file sizes before writing the manifest")
     parser.add_argument("--tag")
     parser.add_argument("--name")
     parser.add_argument("--notes", type=Path)
     parser.add_argument("--release-json", type=Path)
     args = parser.parse_args()
     if args.release_json:
-        release = json.loads(args.release_json.read_text())
+        release = json.loads(args.release_json.read_text(encoding="utf-8"))
         tag = release["tagName"]
         name = release.get("name") or tag
         notes = release.get("body") or ""
@@ -204,17 +232,19 @@ def main():
     else:
         if not args.tag or not args.name or not args.notes:
             parser.error("Supply --release-json or --tag, --name and --notes")
-        tag, name, notes = args.tag, args.name, args.notes.read_text()
+        tag, name, notes = args.tag, args.name, args.notes.read_text(encoding="utf-8")
         published_date = None
-    current_text = args.current.read_text()
+    current_text = args.current.read_text(encoding="utf-8")
     current = json.loads(current_text)
     downloads = artifact_downloads(args.artifacts)
     result = merge_release(current, tag, name, notes, downloads, published_date)
+    if args.verify_downloads:
+        verify_downloads(downloads)
     if result == current:
-        args.output.write_text(current_text)
+        args.output.write_text(current_text, encoding="utf-8")
         print(f"No changes to version.json for {tag}")
     else:
-        args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"Updated version.json for {tag}")
 
 

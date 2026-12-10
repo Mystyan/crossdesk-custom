@@ -15,9 +15,15 @@
 #include <memory>
 #include <string>
 
+#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
+namespace crossdesk::unlock { struct HostExchange; }
+#endif
+
 #include "desktop_automation.h"
 #include "features/clipboard/clipboard_controller.h"
 #include "features/devices/session_device_manager.h"
+#include "features/devices/microphone_capture.h"
+#include "features/devices/virtual_microphone.h"
 #include "features/file_transfer/file_transfer_manager.h"
 #include "features/input/keyboard_controller.h"
 #include "features/input/remote_input_dispatcher.h"
@@ -38,6 +44,10 @@
 #endif
 #ifdef _WIN32
 #include "local_host_channel.h"
+#include "platform/windows/gui/runtime/session_microphone_defaults.h"
+#include "platform/windows/gui/runtime/vb_cable_setup.h"
+#include "platform/windows/input/locked_mouse_motion.h"
+#include "runtime/host_ip_policy.h"
 #include "runtime/local_host_status.h"
 #endif
 
@@ -61,9 +71,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   GuiRuntime();
   ~GuiRuntime();
 
-  static void SdlCaptureAudioIn(void* userdata, uint8_t* stream, int len);
-  static void SdlCaptureAudioOut(void* userdata, uint8_t* stream, int len);
-
+  std::filesystem::path LanDirectory() const;
   void InitializeLan();
   void ApplyLanSettings();
   bool LanAvailable() const;
@@ -80,7 +88,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   int SendControllerData(const std::string& id, const char* data, size_t size,
                          const char* label);
   std::shared_ptr<PeerEventHandler> ControllerEvents(const std::string& id);
-  std::vector<std::string> ConnectedControllers();
+  std::vector<std::string> ConnectedControllers(uint64_t* newest_epoch = nullptr);
   std::unique_ptr<lan::SessionManager> lan_;
   std::string lan_error_, lan_expected_key_;
   bool lan_saved_password_ = false;
@@ -95,7 +103,23 @@ class GuiRuntime : protected gui_detail::GuiState {
   // Protected by remote_sessions_mutex_; snapshots acquire callback leases
   // before releasing that lock, so removal cannot race a raw Peer use.
   std::map<std::string, LanController> lan_controllers_;
+  std::string DiagnosticDirectory() const;
   int CreateConnectionPeer();
+  // Called only on the owning GUI/host thread. A managed frontend may keep
+  // its local IPC proxy but must not start independent ID viewer peers.
+  bool IdConnectionsAllowed() const;
+  struct IdPeerClose {
+    std::function<void()> destroy;
+    // An invalid future retains a failed teardown for the next policy change.
+    std::shared_future<void> completion;
+  };
+  std::vector<IdPeerClose> id_peer_closes_;
+  std::shared_future<void> QueueIdPeerClose(MiniRtcPeerPtr* peer,
+      std::shared_ptr<PeerEventHandler> events, std::string transmission_id);
+  void PollIdPeerCloses();
+  void RetryFailedIdPeerCloses();
+  bool IdPeerCleanupFailed() const;
+  bool IdConnectionsStopped() const;
   bool DetachedHostFrontend() const {
 #ifdef _WIN32
     return managed_host_frontend_ && local_host_ && !local_host_->Connected();
@@ -109,12 +133,49 @@ class GuiRuntime : protected gui_detail::GuiState {
   // UI thread: mute this receiver without stopping audio for other controllers.
   void MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
   void UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
+  void ToggleMicrophone(const std::shared_ptr<RemoteSession>& session);
+  void TickMicrophone();
+  void StopMicrophone(RemoteSession::MicrophoneUi result = RemoteSession::MicrophoneUi::off);
+  void HandleMicrophoneRequest(const std::string& id, PeerEventHandler* source,
+                               MicrophoneControl request);
+  void ReceiveMicrophoneAudio(const std::string& id, PeerEventHandler* source,
+                              const char* data, size_t size, uint32_t ipc_request = 0);
+  void ReleaseIncomingMicrophone(const std::string& id);
+  void HandleMicrophoneDeviceRemoved(uint32_t device);
+  void SendMicrophoneStatus(const std::string& id, MicrophoneControl status);
+  MicrophoneCapture microphone_capture_;
+  std::shared_ptr<RemoteSession> microphone_target_;  // UI thread.
+  uint32_t next_microphone_request_ = 0;
+  std::chrono::steady_clock::time_point microphone_reply_deadline_{};
+  bool microphone_capture_started_ = false;
+  std::mutex incoming_microphone_mutex_;
+  VirtualMicrophone virtual_microphone_;
+#ifdef _WIN32
+  // The setup job is shared by Settings and the authorized controller waiting for it.
+  void RefreshVbCableEndpoint();
+  void StartVbCableSetupLocked();
+  void PollVbCableSetup();
+  std::future<VbCableSetup> vb_cable_job_;
+  std::atomic<VbCableSetup> vb_cable_state_{VbCableSetup::idle};
+  SessionMicrophoneDefaults session_microphone_defaults_;
+  struct PendingMicrophone {
+    std::string controller;
+    uint32_t request;
+    std::weak_ptr<PeerEventHandler> source;
+  };
+  std::optional<PendingMicrophone> pending_microphone_;
+#endif
+  std::string incoming_microphone_controller_;
+  uint32_t incoming_microphone_request_ = 0;
   int RequestSingleDevicePresence(const std::string& remote_id,
                                   const char* password, bool remember_password);
   bool CanRegisterDevice();
+  void TickSignalReconnect();
   int ForceSignalReconnect(bool register_device = false);
 
   void HandleRecentConnections();
+  void QueueIncomingHistory(const IncomingHistory& history);
+  void FlushIncomingHistory();
   void ReloadRecentConnections();
   void HandleConnectionStatusChange();
   void HandlePendingRejoins();
@@ -132,14 +193,24 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool IsAuthorizedController(const std::string& remote_id);
   void InitializeTrustedDevices(const std::filesystem::path& directory);
   bool PublishSharedIdentity(bool include_config = false);
-  bool PrepareSharedGuiIdentity(bool import_existing,
-                                std::string* error_out = nullptr);
+#ifdef _WIN32
+  bool AttachExistingGuiIdentity(bool interactive, std::string& error);
+  bool PrepareUnattendedLan();
+  bool SetGuiAutostart(bool enabled, std::string& error);
+#endif
   bool TrustedControllerAllowed(const std::string& remote_id);
   bool BeginControllerTrust(const std::string& remote_id, PeerEventHandler* events);
   void ForgetControllerTrust(const std::string& remote_id, PeerEventHandler* events);
   bool HandleDeviceTrustMessage(const std::string& remote_id, PeerEventHandler* events,
                                const char* data, size_t size);
   void TickControllerTrust();
+  void HandleSessionUnlockMessage(const std::string& id, PeerEventHandler* events,
+                                  const nlohmann::json& message);
+  void SubmitSessionUnlock(const std::shared_ptr<RemoteSession>& session,
+                           std::shared_ptr<unlock::Secret> password, bool remember);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
+  void TickSessionUnlock();
+#endif
   std::optional<TrustedDevices::Device> VerifiedController(const std::string& remote_id);
   bool TrustController(const std::string& remote_id, const std::string& expected_key);
   bool AddTrustedDevice(const TrustedDevices::Device& device);
@@ -153,6 +224,16 @@ class GuiRuntime : protected gui_detail::GuiState {
     std::string early_host_info;
     const char* failure_reason = nullptr;
     std::chrono::steady_clock::time_point deadline{}, next_challenge{};
+    std::optional<std::chrono::steady_clock::time_point> rejection_close_at;
+    bool supports_rejection_notice = false;
+#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
+    std::shared_ptr<unlock::HostExchange> unlock;
+#ifdef __linux__
+    std::string locked_session;
+#endif
+    bool locked_on_connect = false;
+    bool unlock_requested = false;
+#endif
     bool pending = false, invalid = false, closing = false, capable = false;
     bool IsTrusted(const TrustedDevices* devices) const {
       return devices && !invalid && !closing && verified &&
@@ -190,14 +271,14 @@ class GuiRuntime : protected gui_detail::GuiState {
       const std::string& remote_id);
   // UI thread: send mapped mouse/keyboard input to the current control target,
   // or every connected session while that target leads DeskHub group control.
-  void SendRemoteInput(RemoteAction action, float wheel_delta = 0);
+  void SendRemoteInput(RemoteAction action, float wheel_delta = 0, bool precise_scroll = false);
   InputOutcome ApplyRemoteInput(const std::string& remote_id, const RemoteAction& action);
   void HandleAutomation(const std::string& remote_id, const nlohmann::json& request);
   DesktopAutomation desktop_automation_;
   std::mutex automation_mutex_;
   std::deque<std::function<void()>> automation_tasks_;
   bool automation_closing_ = false;
-  InputOutcome InjectRemoteMouse(const RemoteAction& action, int display);
+  InputOutcome InjectRemoteMouse(const std::string& remote_id, RemoteAction action, int display);
   std::string gallery_group_control_id_;
   uint64_t pointer_sequence_ = 0;  // UI thread, shared by group-control recipients.
 
@@ -224,6 +305,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool mac_permission_migration_failed_ = false;
   bool mac_permission_dialog_dismissed_ = false;
   bool mac_permission_dialog_requested_ = false;
+  enum class MacMicrophoneState { missing, restart_required, ready };
+  MacMicrophoneState mac_microphone_state_ = MacMicrophoneState::missing;
+  bool mac_microphone_installer_available_ = false;
+  void OpenMacMicrophoneInstaller();
   bool CheckScreenRecordingPermission();
   bool CheckAccessibilityPermission();
   void OpenScreenRecordingPreferences();
@@ -240,12 +325,26 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::string BuildHostInformation(bool advertise_trust = false,
       const std::vector<DisplayResolutionPreference>& preferences = {});
   void AnnounceHostCapabilities(const std::string& id);
+  void SendHostInformation(const std::string& id, std::string message);
+#ifdef __APPLE__
+  void SyncMacKeyboardInput(const std::vector<std::string>& controllers);
+  std::mutex mac_host_information_mutex_;
+#endif
 #ifdef _WIN32
+  bool WaitingForPrivacyDisplay();
+  bool DeferDisplayPublication();
+  std::atomic<bool> display_publication_pending_{false};
+  std::atomic<bool> frontend_auto_display_off_{false};
+  std::atomic<bool> frontend_preparing_display_off_{false};
+  std::optional<bool> local_display_off_pending_sent_;
+  // Accessed only by the serialized remote input worker.
+  std::unordered_map<std::string, LockedMouseMotion> locked_mouse_motion_;
   std::shared_ptr<LocalHostChannel> local_host_;
   std::atomic<bool> local_gui_ready_{false};
   std::mutex local_host_state_mutex_;
   std::map<std::string, nlohmann::json> local_controller_info_;
   std::map<std::string, uint64_t> mirrored_controllers_;
+  std::map<std::string, std::pair<uint64_t, IncomingHistory>> detached_mirror_history_;
   uint64_t next_controller_epoch_ = 0;
   uint64_t next_local_host_status_ = 0;
   uint64_t local_reconnect_request_ = 0;
@@ -255,6 +354,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   LocalHostStatus local_host_status_;
   std::atomic<bool> local_host_profile_dirty_{true};
   nlohmann::json pending_local_config_;
+  HostIpPolicy host_ip_policy_;
+  bool reconcile_host_lan_policy_ = false;
+  uint64_t host_ip_policy_deadline_ = 0;
   uint64_t next_local_config_request_ = 0;
   bool local_config_sent_ = false;
   std::optional<bool> local_cursor_hidden_sent_;

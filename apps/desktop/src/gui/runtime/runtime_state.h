@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -71,7 +72,8 @@ struct RecentConnectionsState {
 };
 
 struct PeerState {
-  MiniRtcSignalStatus signal_status_ = MiniRtcSignalStatus::MiniRtcSignalClosed;
+  std::atomic<MiniRtcSignalStatus> signal_status_{MiniRtcSignalStatus::MiniRtcSignalClosed};
+  std::chrono::steady_clock::time_point signal_retry_at_{};
   std::string signal_status_str_;
   std::atomic<bool> signal_connected_{false};
   MiniRtcPeerPtr *peer_ = nullptr;
@@ -153,6 +155,7 @@ struct UserSettingsState {
   char self_hosted_user_id_[17] = "";
   char connection_login_identity_[17] = "";
   int language_button_value_ = 0;
+  int video_encode_format_button_value_ = 0;
   char signal_server_ip_[256] = "crossdesk.mystyan.com";
   char signal_server_port_[6] = "19090";
   bool enable_self_hosted_ = false;
@@ -197,7 +200,7 @@ struct ConnectionState {
   std::shared_mutex remote_sessions_mutex_;
   TaskQueueLockFree session_cleanup_queue_;
   std::unordered_map<std::string, std::future<void>> session_cleanup_tasks_;
-  std::future<void> connection_peer_cleanup_;
+  std::shared_future<void> connection_peer_cleanup_;
   std::unordered_map<std::string, std::future<void>> controller_cleanup_tasks_;
   struct PendingReconnect {
     std::string password;
@@ -208,7 +211,36 @@ struct ConnectionState {
 
   std::shared_mutex connection_status_mutex_;
   std::unordered_map<std::string, MiniRtcConnectionStatus> connection_status_;
-  std::unordered_map<std::string, std::string> connection_host_names_;
+  std::unordered_map<std::string, uint64_t> controller_connection_epochs_;
+  uint64_t next_controller_connection_epoch_ = 0;
+  struct DisplayWindowSubscription {
+    std::vector<int> slots;
+    bool separate_cursor;
+  };
+  std::unordered_map<std::string, DisplayWindowSubscription> controller_display_windows_;
+  std::unordered_set<std::string> cursor_image_controllers_;
+  struct ControllerHost {
+    std::string name;
+    HostPlatform platform = HostPlatform::Unknown;
+#ifdef __APPLE__
+    bool advertised_key_events = false;
+    std::chrono::steady_clock::time_point keyboard_retry_at{};
+    bool NeedsKeyEvents(bool ime_active) const {
+      return ime_active && (platform == HostPlatform::Windows || platform == HostPlatform::Linux);
+    }
+#endif
+  };
+  std::unordered_map<std::string, ControllerHost> controller_hosts_;
+  struct IncomingHistory {
+    std::shared_ptr<Thumbnail> store;
+    Thumbnail::RecentConnection record;
+    uint64_t generation = 0;
+  };
+  // Both maps are guarded by connection_status_mutex_. Pending snapshots
+  // outlive disconnects, including connections that last less than a UI tick.
+  std::unordered_map<std::string, IncomingHistory> controller_history_;
+  std::map<std::pair<std::shared_ptr<Thumbnail>, std::string>, IncomingHistory>
+      pending_controller_history_;
   std::unordered_set<std::string> codec_status_controllers_;
   // Cursor position is sampled asynchronously after remote mouse input has
   // been injected. Remember the input source so the sampled position is not

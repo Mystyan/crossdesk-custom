@@ -95,6 +95,9 @@ class RtpVideoReceiver : public ThreadBase {
   }
   void ResetClockOffset() { rtp_timestamp_mapper_.ResetClockOffset(); }
 
+  // A viewer can need a fresh picture even while the RTP reference chain
+  // is intact. Preserve useful deltas and leave retries to the active viewer.
+  bool RequestRefreshFrame() { return SendKeyFrameRequest(false); }
   void RequestKeyFrame();
 
  private:
@@ -212,9 +215,6 @@ class RtpVideoReceiver : public ThreadBase {
 
  private:
   std::shared_ptr<IOStatistics> io_statistics_ = nullptr;
-  uint32_t last_recv_bytes_ = 0;
-  uint32_t total_rtp_packets_recv_ = 0;
-  uint32_t total_rtp_payload_recv_ = 0;
 
   std::mutex nack_mtx_;
   std::function<int(const char*, size_t)> data_send_func_ = nullptr;

@@ -13,9 +13,13 @@ package("libdatachannel")
     -- still detaches callbacks and closes sockets outside the polling context.
     add_patches("v0.24.5", path.join(os.scriptdir(), "patches", "nice_context_teardown_0.24.patch"), "3bb46e4ec2b763cb0d12c9740c42a29313dad5e142ee000707a9ab1c027baee6")
 
+    add_patches("v0.24.5", path.join(os.scriptdir(), "patches", "proxy_turn_0.24.patch"),
+        "9550ade398356bb71222ccf9ad545f30b49bc3c92ae1ded3f0a93d352091c8d3")
+    add_configs("proxy_turn_tls", {description = "Preserve TURN authority through TCP proxies", default = true, type = "boolean", readonly = true})
     add_configs("gnutls", {description = "Use GnuTLS instead of OpenSSL", default = false, type = "boolean", readonly = true})
     add_configs("mbedtls", {description = "Use Mbed TLS instead of OpenSSL", default = false, type = "boolean"})
     add_configs("nice", {description = "Use libnice instead of libjuice", default = true, type = "boolean"})
+    add_configs("nice_force_relay_revision", {description = "Relay-only ICE behavior revision", default = "2", type = "string", readonly = true})
     add_configs("multi_stun", {description = "Use MiniRTC multi-endpoint STUN extension", default = true, type = "boolean", readonly = true})
     add_configs("websocket", {description = "Enable WebSocket support", default = false, type = "boolean"})
     add_configs("media", {description = "Enable media transport support", default = true, type = "boolean"})
@@ -104,7 +108,8 @@ package("libdatachannel")
     for (auto &server : servers) {
         if (multiStun) break;]], {plain = true})
             io.replace("src/impl/icetransport.cpp", '"upnp", FALSE, nullptr',
-                '"upnp", config.iceTransportPolicy == TransportPolicy::Relay ? FALSE : TRUE, nullptr',
+                [["force-relay", config.iceTransportPolicy == TransportPolicy::Relay ? TRUE : FALSE,
+                 "upnp", config.iceTransportPolicy == TransportPolicy::Relay ? FALSE : TRUE, nullptr]],
                 {plain = true})
             io.replace("src/impl/icetransport.cpp", '"upnp-timeout", 200, nullptr',
                 '"upnp-timeout", 3000u, nullptr', {plain = true})

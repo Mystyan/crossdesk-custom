@@ -3,3 +3,4 @@
 *.lua linguist-language=Xmake
 deps/thirdparty/slint/patches/*.patch text eol=lf whitespace=-blank-at-eol
 deps/patches/**/*.patch text eol=lf
+apps/harmony/desktop-port/*.patch text eol=lf whitespace=-blank-at-eol

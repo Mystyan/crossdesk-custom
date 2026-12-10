@@ -126,7 +126,7 @@ bool AddTurnRelay(NiceAgent* agent, guint stream_id, const std::string& address,
   const gboolean accepted = nice_agent_set_relay_info(
       agent, stream_id, NICE_COMPONENT_TYPE_RTP, address.c_str(), port,
       username.c_str(), password.c_str(), type);
-  const char* transport = type == NICE_RELAY_TYPE_TURN_UDP ? "UDP" : "TCP";
+  const char* transport = type == NICE_RELAY_TYPE_TURN_TLS ? "TLS" : type == NICE_RELAY_TYPE_TURN_UDP ? "UDP" : "TCP";
 
   if (accepted) {
     LOG_DEBUG("Registered TURN/{} relay [{}:{}]", transport, address, port);
@@ -136,27 +136,6 @@ bool AddTurnRelay(NiceAgent* agent, guint stream_id, const std::string& address,
   LOG_WARN("libnice rejected TURN/{} relay", transport);
   LOG_DEBUG("Rejected TURN/{} relay [{}:{}]", transport, address, port);
   return false;
-}
-
-const char* TurnModeName(MiniRtcTurnMode mode) {
-  switch (mode) {
-    case MiniRtcTurnMode::MiniRtcTurnDisabled:
-      return "disabled";
-    case MiniRtcTurnMode::MiniRtcTurnAutoUdpTcp:
-      return "auto_udp_tcp";
-    case MiniRtcTurnMode::MiniRtcTurnForceUdp:
-      return "force_udp";
-    case MiniRtcTurnMode::MiniRtcTurnForceTcp:
-      return "force_tcp";
-    default:
-      return "invalid";
-  }
-}
-
-bool IsTurnEnabled(MiniRtcTurnMode mode) { return mode != MiniRtcTurnMode::MiniRtcTurnDisabled; }
-
-bool IsTurnForced(MiniRtcTurnMode mode) {
-  return mode == MiniRtcTurnMode::MiniRtcTurnForceUdp || mode == MiniRtcTurnMode::MiniRtcTurnForceTcp;
 }
 
 }  // namespace
@@ -264,6 +243,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
   punch_early_control_seen_ = false;
   punch_remote_supported_ = false;
   punch_retry_supported_ = false;
+  punch_stable_pair_supported_ = false;
   punch_negotiated_once_ = false;
   punch_mapping_updated_ = false;
   punch_attempted_ = false;
@@ -357,7 +337,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
         "Nice agent init with [trickle ice|{}], [reliable mode|{}], "
         "[nomination|regular], [renomination|true], "
         "[consent freshness|true], [turn mode|{}]",
-        use_trickle_ice_, use_reliable_ice_, TurnModeName(turn_mode_));
+        use_trickle_ice_, use_reliable_ice_, MiniRtcTurnModeName(turn_mode_));
 
     if (agent == nullptr) {
       LOG_ERROR("Failed to create agent_");
@@ -417,7 +397,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
       if (!server.turn) stun_endpoints.push_back({server.host, server.port});
     }
     if (!direct_policy_.enabled() && !stun_endpoints.empty() &&
-        !IsTurnForced(turn_mode_) && stun_endpoints.size() < 2) {
+        !MiniRtcIsRelayOnly(turn_mode_) && stun_endpoints.size() < 2) {
       const size_t configured = stun_endpoints.size();
       for (const auto& fallback : FallbackStunEndpoints()) {
         if (stun_endpoints.size() >= 8) break;
@@ -435,7 +415,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
       }
     }
     if (!direct_policy_.enabled() && !stun_endpoints.empty() &&
-        !IsTurnForced(turn_mode_)) {
+        !MiniRtcIsRelayOnly(turn_mode_)) {
       if (g_object_class_find_property(G_OBJECT_GET_CLASS(agent),
                                        "stun-servers")) {
         std::string endpoints;
@@ -465,7 +445,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
 #else
     // Enable port mapping unless the caller explicitly requires relay-only ICE.
     const bool enable_upnp =
-        !direct_policy_.enabled() && !IsTurnForced(turn_mode_);
+        !direct_policy_.enabled() && !MiniRtcIsRelayOnly(turn_mode_);
     g_object_set(agent, "upnp", enable_upnp,
                  "upnp-timeout", 3000u, nullptr);
     LOG_DEBUG("ICE UPnP mapping [{}], discovery timeout 3000 ms",
@@ -516,12 +496,22 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
       nice_agent_set_stream_name(agent, stream_id_, "video");
     }
 
-    if (IsTurnEnabled(turn_mode_)) {
+    if (const auto& proxy = ice_config_.proxy) {
+      LOG_INFO("ICE relay-only via {} proxy, port {}", proxy->socks5 ? "SOCKS5" : "HTTP", proxy->port);
+      const auto addresses = ResolveTurnServerAddresses(proxy->host);
+      // An unresolved proxy must fail closed; libnice also enforces this.
+      g_object_set(agent, "proxy-type", proxy->socks5 ? NICE_PROXY_TYPE_SOCKS5 : NICE_PROXY_TYPE_HTTP,
+                   "proxy-ip", addresses.empty() ? "" : addresses.front().c_str(),
+                   "proxy-port", static_cast<guint>(proxy->port),
+                   "proxy-username", proxy->username.empty() ? nullptr : proxy->username.c_str(),
+                   "proxy-password", proxy->password.empty() ? nullptr : proxy->password.c_str(), nullptr);
+    }
+    if (turn_mode_ != MiniRtcTurnDisabled) {
       bool relay_registered = false;
       for (const auto& server :
            ResolveTurnServerEndpoints(ice_config_, turn_mode_)) {
         const auto type =
-            server.tcp ? NICE_RELAY_TYPE_TURN_TCP : NICE_RELAY_TYPE_TURN_UDP;
+            server.tls ? NICE_RELAY_TYPE_TURN_TLS : server.tcp ? NICE_RELAY_TYPE_TURN_TCP : NICE_RELAY_TYPE_TURN_UDP;
         relay_registered |=
             AddTurnRelay(agent, stream_id_, server.host, server.port,
                          server.username, server.password, type);
@@ -529,7 +519,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
 
       if (!relay_registered || !ice_config_.Fresh()) {
         LOG_WARN("No TURN endpoint could be registered from signaling configuration");
-        if (IsTurnForced(turn_mode_) || !ice_config_.Fresh()) {
+        if (MiniRtcIsRelayOnly(turn_mode_) || !ice_config_.Fresh()) {
           init_failed_.store(true);
           g_object_unref(agent);
           agent_.store(nullptr);
@@ -545,7 +535,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
       }
     }
 
-    if (IsTurnForced(turn_mode_)) {
+    if (MiniRtcIsRelayOnly(turn_mode_)) {
       g_object_set(agent, "force-relay", true, NULL);
     }
 
@@ -746,7 +736,7 @@ std::string IceAgent::GenerateLocalSdp() {
     local_sdp_ += data_stream_sdp_;
   }
 
-  if (!use_reliable_ice_ && !IsTurnForced(turn_mode_) &&
+  if (!use_reliable_ice_ && !MiniRtcIsRelayOnly(turn_mode_) &&
       g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
                                    "relay-upgrade-timeout") != nullptr) {
     local_sdp_ += std::string(kRelayUpgradeAttribute) + "\r\n";
@@ -758,6 +748,7 @@ std::string IceAgent::GenerateLocalSdp() {
   if (CanAdvertiseUdpPunch()) {
     local_sdp_ += std::string(kUdpPunchAttribute) + "\r\n" +
                   kUdpPunchRetryAttribute + "\r\n" +
+                  kUdpPunchStablePairAttribute + "\r\n" +
                   kUdpPunchFingerprintAttribute + "sha-256 " +
                   dtls_fingerprint_ + "\r\n";
   }
@@ -851,7 +842,7 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
                                    "relay-upgrade-timeout") != nullptr;
   const bool upgrade = !direct_policy_.enabled() && has_upgrade_extension &&
                        !use_reliable_ice_ && SupportsRelayUpgrade(remote_sdp) &&
-                       !IsTurnForced(turn_mode_);
+                       !MiniRtcIsRelayOnly(turn_mode_);
   p2p_enhancement_enabled_.store(
       upgrade && SupportsP2pEnhancement(remote_sdp) &&
       g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
@@ -910,15 +901,18 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
       (enable_srtp_ || !fingerprints->punch_fingerprint.empty());
   punch_retry_supported_ =
       punch_remote_supported_ && SupportsUdpPunchRetry(remote_sdp);
+  punch_stable_pair_supported_ =
+      punch_retry_supported_ && SupportsUdpPunchStablePair(remote_sdp);
   LOG_INFO(
       "ICE punch session={:016x} event=negotiated sdp_role={} "
       "upgrade_window_ms={} upgrade_interval_ms={} peer_upgrade={} "
       "forced_relay={} reliable={} local_support={} peer_support={} "
-      "enabled={} retry={}",
+      "enabled={} retry={} stable_pair={}",
       log_id, punch_offer_peer_ ? "offer" : "answer", upgrade_window_ms,
       upgrade_interval_ms, SupportsRelayUpgrade(remote_sdp),
-      IsTurnForced(turn_mode_), use_reliable_ice_, local_punch, peer_punch,
-      punch_remote_supported_.load(), punch_retry_supported_.load());
+      MiniRtcIsRelayOnly(turn_mode_), use_reliable_ice_, local_punch,
+      peer_punch, punch_remote_supported_.load(),
+      punch_retry_supported_.load(), punch_stable_pair_supported_.load());
   int ret = nice_agent_parse_remote_sdp(agent_, fingerprints->sdp.c_str());
   if (ret >= 0) {
     if (punch_remote_ufrag_.empty()) punch_remote_ufrag_ = remote_ufrag;
@@ -928,6 +922,7 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
   } else {
     punch_remote_supported_ = false;
     punch_retry_supported_ = false;
+    punch_stable_pair_supported_ = false;
     LOG_ERROR("Failed to parse remote SDP");
     return -1;
   }
@@ -2034,7 +2029,8 @@ gboolean IceAgent::PunchTickStatic(gpointer data) {
             self->agent_, self->stream_id_, self->punch_offer_peer_,
             self->punch_epoch_, self->punch_config_, keys, generation,
             std::move(*chosen), deadline, self->punch_log_id_.load(),
-            self->punch_retry_supported_.load());
+            self->punch_retry_supported_.load(),
+            self->punch_stable_pair_supported_.load());
         keep = self->punch_runtime_->Begin(now);
       } else {
         const char* reason = deadline <= now ? "upgrade-window-unavailable"

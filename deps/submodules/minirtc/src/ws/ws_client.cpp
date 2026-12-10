@@ -1,5 +1,7 @@
 #include "ws_client.h"
 
+#include "socks5_handshake.h"
+
 #include <algorithm>
 #include <chrono>
 #include <iostream>
@@ -9,11 +11,11 @@
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
-#if defined(__ANDROID__)
 #include <asio/ssl/host_name_verification.hpp>
-#endif
+#include <utility>
 
 #include "log.h"
+#include "minirtc.h"
 
 namespace minirtc {
 
@@ -24,15 +26,25 @@ std::atomic<uint64_t> next_diagnostic_id{0};
 #endif
 
 WsClient::WsClient(std::function<void(const std::string&)> on_receive_msg_cb,
-                   std::function<void(WsStatus)> on_ws_status_cb)
+                   std::function<void(WsStatus)> on_ws_status_cb, std::string proxy_uri,
+                   std::function<void()> on_connect_failure, NetworkProxyPtr network_proxy)
     :
 #ifndef NDEBUG
       diagnostic_id_(++next_diagnostic_id),
 #endif
-      on_receive_msg_(on_receive_msg_cb), on_ws_status_(on_ws_status_cb) {}
+      proxy_uri_(network_proxy ? "http://" + network_proxy->authority : std::move(proxy_uri)),
+      network_proxy_(std::move(network_proxy)),
+      on_receive_msg_(on_receive_msg_cb), on_ws_status_(on_ws_status_cb),
+      on_connect_failure_(std::move(on_connect_failure)) {}
 
 namespace {
 thread_local const WsClient* active_callback_client = nullptr;
+
+std::chrono::milliseconds RandomJitter(int max_ms) {
+  static thread_local std::mt19937 engine(std::random_device{}());
+  return std::chrono::milliseconds(
+      std::uniform_int_distribution<int>(0, max_ms)(engine));
+}
 
 void JoinThread(std::thread& thread) {
   if (!thread.joinable()) {
@@ -75,7 +87,7 @@ void WsClient::Shutdown() {
   {
     std::lock_guard<std::mutex> lock(reconnect_mtx_);
     shutdown_ = true;
-    retry_requested_ = false;
+    queued_retry_.reset();
     reconnect_generation_.fetch_add(1);
   }
   StopPingLoop();
@@ -267,34 +279,66 @@ void WsClient::CleanupPendingThreads() {
   }
 }
 
-void WsClient::ScheduleReconnect(bool force) {
+void WsClient::SpreadServerRestartLocked() {
+  // Give the replacement server time to start, then spread the first wave
+  // across 90 seconds. Keep any longer delay required by the login service.
+  const auto now = Clock::now();
+  reconnect_at_ = std::max(reconnect_at_, now + std::chrono::seconds(5)) +
+                  RandomJitter(90'000);
+  waiting_request_ = ReconnectRequest::ServerRestart;
+  resume_can_skip_delay_ = false;
+  const auto delay = std::chrono::duration_cast<std::chrono::milliseconds>(
+      reconnect_at_ - now);
+  LOG_INFO("Server restart: signaling retry in {} ms", delay.count());
+}
+
+void WsClient::ScheduleReconnect(ReconnectRequest request) {
   // Serialize a forced wake with both scheduling and entering the wait, so a
   // click just before the worker starts waiting cannot be lost.
   std::lock_guard<std::mutex> schedule_lock(reconnect_mtx_);
   if (shutdown_) {
     return;
   }
-  if (force) {
+  if (request == ReconnectRequest::Manual) {
     reconnect_attempts_ = 0;
+  } else if (request == ReconnectRequest::ServerRestart &&
+             reconnect_phase_ != ReconnectPhase::ReplacingEndpoint) {
+    SetStatus(WsServerRestarting);
   }
 
-  if (reconnect_phase_ != ReconnectPhase::Idle) {
-    if (force && reconnect_phase_ == ReconnectPhase::Waiting) {
-      reconnect_now_ = true;
+  if (reconnect_phase_ == ReconnectPhase::Waiting) {
+    if (request == ReconnectRequest::Manual) {
+      waiting_request_ = request;
+      reconnect_at_ = Clock::now();
       reconnect_cv_.notify_all();
-    } else if (!force && reconnect_phase_ == ReconnectPhase::Connecting) {
-      // The new endpoint can fail before connect() returns to this worker.
-      retry_requested_ = true;
+    } else if (request == ReconnectRequest::ServerRestart &&
+               waiting_request_ == ReconnectRequest::Automatic) {
+      // A heartbeat failure may have scheduled an ordinary retry first.
+      SpreadServerRestartLocked();
     }
-    return;
+  } else if (reconnect_phase_ == ReconnectPhase::Connecting) {
+    // The new endpoint can close before Connect() returns to its worker.
+    if (request == ReconnectRequest::ServerRestart ||
+        (request == ReconnectRequest::Automatic && !queued_retry_)) {
+      queued_retry_ = request;
+    }
+  } else if (reconnect_phase_ == ReconnectPhase::Idle) {
+    StartReconnectLocked(request);
   }
-  StartReconnectLocked(force);
 }
 
-void WsClient::StartReconnectLocked(bool force) {
+void WsClient::StartReconnectLocked(ReconnectRequest request) {
   const int retry_floor = retry_floor_seconds_.exchange(0);
+  resume_can_skip_delay_ = request == ReconnectRequest::Automatic &&
+                           retry_floor == 0 && tls_failure_count_ == 0;
+  bool resume_probe_failed;
+  {
+    std::lock_guard lock(ping_mtx_);
+    resume_probe_failed = resume_probe_deadline_ != Clock::time_point::max();
+    resume_probe_deadline_ = Clock::time_point::max();
+  }
   int delay_seconds = 0;
-  if (!force) {
+  if (request != ReconnectRequest::Manual) {
     const int attempt = std::min(reconnect_attempts_.load() + 1, 6);
     reconnect_attempts_ = attempt;
     // Bound the base wait at 30 s: mobile routes and home NAT mappings come
@@ -305,26 +349,26 @@ void WsClient::StartReconnectLocked(bool force) {
              attempt, delay_seconds);
   }
   reconnect_phase_ = ReconnectPhase::Waiting;
-  retry_requested_ = false;
-  reconnect_now_ = force;
-
-  auto delay = std::chrono::milliseconds::zero();
-  if (!force) {
-    // Add jitter rather than shortening the backoff, so spreading retries does
-    // not increase sustained load. A 60s base waits 60-90s.
-    // Manual retries remain immediate.
-    static thread_local std::mt19937 random_engine(std::random_device{}());
+  waiting_request_ = request;
+  queued_retry_.reset();
+  const auto scheduled_at = Clock::now();
+  reconnect_at_ = scheduled_at;
+  if (request == ReconnectRequest::ServerRestart) {
+    reconnect_at_ += std::chrono::seconds(delay_seconds);
+    SpreadServerRestartLocked();
+  } else if (request == ReconnectRequest::Automatic &&
+             !(resume_probe_failed && resume_can_skip_delay_)) {
+    const auto base = std::chrono::seconds(delay_seconds);
     const int base_ms = delay_seconds * 1000;
-    const int jitter_ms = base_ms > 0 ? base_ms / 2 : 1000;
-    delay = std::chrono::milliseconds(
-        base_ms + std::uniform_int_distribution<int>(0, jitter_ms)(random_engine));
+    reconnect_at_ += base + RandomJitter(base_ms / 2);
   }
+  const auto delay = std::chrono::duration_cast<std::chrono::milliseconds>(
+      reconnect_at_ - scheduled_at);
 
 #ifndef NDEBUG
   LOG_INFO("Will retry connection after {} ms (base backoff: {} seconds) "
            "client={} attempt={}", delay.count(), delay_seconds,
            diagnostic_id_, diagnostic_attempt_.load());
-  const auto scheduled_at = Clock::now();
   const auto diagnostics = GetTransport().diagnostics;
   if (diagnostics) diagnostics->Event("retry_scheduled");
 #else
@@ -336,9 +380,9 @@ void WsClient::StartReconnectLocked(bool force) {
   uint64_t current_generation = reconnect_generation_.load();
 
   std::weak_ptr<WsClient> weak_self = shared_from_this();
-  std::thread reconnect_thread([weak_self, delay,
+  std::thread reconnect_thread([weak_self,
 #ifndef NDEBUG
-                                scheduled_at, diagnostics,
+                                scheduled_at, delay, diagnostics,
 #endif
                                 current_generation]() {
     if (auto self = weak_self.lock()) {
@@ -348,15 +392,13 @@ void WsClient::StartReconnectLocked(bool force) {
         self->SetStatus(WsReconnecting);
       }
       {
-        // use interruptible wait instead of sleep
         std::unique_lock<std::mutex> lock(self->reconnect_mtx_);
-        self->reconnect_cv_.wait_for(
-            lock, delay,
-            [&self, current_generation]() {
-              return self->shutdown_.load() || self->reconnect_now_ ||
-                     self->reconnect_generation_.load() != current_generation;
-            });
-        self->reconnect_now_ = false;
+        while (!self->shutdown_ &&
+               self->reconnect_generation_ == current_generation &&
+               Clock::now() < self->reconnect_at_) {
+          const auto deadline = self->reconnect_at_;
+          self->reconnect_cv_.wait_until(lock, deadline);
+        }
 
         // Generation changed or shutdown started; cancel this attempt.
         if (self->shutdown_ ||
@@ -386,8 +428,9 @@ void WsClient::StartReconnectLocked(bool force) {
       }
       std::lock_guard<std::mutex> lock(self->reconnect_mtx_);
       self->reconnect_phase_ = ReconnectPhase::Idle;
-      if (!self->shutdown_ && (result != 0 || self->retry_requested_)) {
-        self->StartReconnectLocked(false);
+      if (!self->shutdown_ && (result != 0 || self->queued_retry_)) {
+        self->StartReconnectLocked(
+            self->queued_retry_.value_or(ReconnectRequest::Automatic));
       }
     }
   });
@@ -491,6 +534,7 @@ int WsClient::Connect(const std::string& uri) {
 #endif
     m_endpoint_ = endpoint;
   }
+  socks_status_ = 0;
   SetStatus(WsOpening);
 
   RegisterHandlers();
@@ -507,12 +551,34 @@ int WsClient::Connect(const std::string& uri) {
 
   websocketpp::lib::error_code ec;
   auto con = m_endpoint_->get_connection(uri, ec);
+  if (!ec && con && !proxy_uri_.empty()) {
+    const auto target = con->get_uri();
+    // WebSocket++ 0.8.2 strips IPv6 brackets when forming the CONNECT authority.
+    // In tunnel mode DNS resolves the proxy, so retain the brackets on the wire.
+    if (target->get_host().find(':') != std::string::npos) {
+      con->set_uri(std::make_shared<websocketpp::uri>(target->get_secure(),
+          "[" + target->get_host() + "]", target->get_port(), target->get_resource()));
+    }
+    con->set_proxy(proxy_uri_, ec);
+    if (!ec && network_proxy_ && network_proxy_->socks5) {
+      con->set_proxy_handshake([weak = weak_from_this(), proxy = network_proxy_, host = target->get_host(),
+                                port = target->get_port()](auto& socket, auto done) {
+        std::make_shared<Socks5Handshake>(socket, proxy, host, port,
+            [weak, done](std::error_code ec, int code) {
+              if (auto self = weak.lock()) self->socks_status_ = code;
+              done(ec);
+            })->Start();
+      });
+    } else if (!ec && network_proxy_ && !network_proxy_->username.empty())
+      con->set_proxy_basic_auth(network_proxy_->username, network_proxy_->password, ec);
+  }
   if (ec || !con) {
 #ifndef NDEBUG
     diagnostics->Event("connection_setup_failed", ec);
 #endif
     LOG_ERROR("get_connection error: {}", ec.message());
     StopThreads();
+    if (on_connect_failure_) QueueCallback([](WsClient& self) { self.on_connect_failure_(); });
     return -1;
   }
 
@@ -583,12 +649,12 @@ void WsClient::AsyncReConnect() {
     return;
   }
 
-  ScheduleReconnect(false);
+  ScheduleReconnect(ReconnectRequest::Automatic);
 }
 
 void WsClient::ForceReconnect() {
   LOG_INFO("Forcing a signaling reconnect");
-  ScheduleReconnect(true);
+  ScheduleReconnect(ReconnectRequest::Manual);
 }
 
 void WsClient::Close() {
@@ -634,6 +700,14 @@ void WsClient::Send(const std::string& message) {
 WsStatus WsClient::GetStatus() { return ws_status_; }
 
 void WsClient::SetStatus(WsStatus status) {
+  std::lock_guard lock(transport_mutex_);
+  if (ws_status_ == WsServerRestarting) {
+    // Each new endpoint invalidates queued callbacks. Reannounce the reason
+    // when it starts, and keep it visible until open or a certificate error.
+    if (status == WsOpening) status = WsServerRestarting;
+    else if (status == WsConnecting || status == WsReconnecting ||
+             status == WsServerRestarting) return;
+  }
   ws_status_ = status;
   if (!shutdown_ && on_ws_status_) {
     QueueCallback([status](WsClient& self) { self.on_ws_status_(status); });
@@ -661,6 +735,7 @@ void WsClient::RestartPingThread(websocketpp::connection_hdl hdl) {
     pending_ping_payload_.clear();
     server_heartbeat_seconds_ = 0;
     verify_requested_ = false;
+    resume_probe_deadline_ = Clock::time_point::max();
     connection_opened_at_ = last_server_activity_ = Clock::now();
     next_heartbeat_report_ = connection_opened_at_ + std::chrono::seconds(60);
     connection_stable_ = false;
@@ -684,6 +759,26 @@ void WsClient::UseServerHeartbeat(int seconds) {
 
 void WsClient::VerifyConnection() {
   std::lock_guard lock(ping_mtx_);
+  if (pending_ping_payload_.empty()) verify_requested_ = true;
+  cond_var_.notify_all();
+}
+
+void WsClient::ResumeConnection() {
+  std::lock_guard reconnect_lock(reconnect_mtx_);
+  if (shutdown_) return;
+  if (reconnect_phase_ == ReconnectPhase::Waiting && resume_can_skip_delay_) {
+    LOG_DEBUG("Waking signaling retry after app resume");
+    reconnect_at_ = Clock::now();
+    reconnect_cv_.notify_all();
+    return;
+  }
+  if (reconnect_phase_ != ReconnectPhase::Idle || ws_status_ != WsOpened) return;
+
+  std::lock_guard ping_lock(ping_mtx_);
+  if (!running_) return;
+  // Reuse an outstanding ping if the app was suspended while waiting for it.
+  constexpr auto kResumePongTimeout = std::chrono::seconds(3);
+  resume_probe_deadline_ = std::min(resume_probe_deadline_, Clock::now() + kResumePongTimeout);
   if (pending_ping_payload_.empty()) verify_requested_ = true;
   cond_var_.notify_all();
 }
@@ -757,24 +852,11 @@ void WsClient::PingLoop(websocketpp::connection_hdl hdl, asio::ip::tcp::endpoint
         self->cond_var_.notify_all();
       }
     });
-    const auto finished = [this] {
-      return !running_ || ping_send_failed_ || pending_ping_payload_.empty();
-    };
-    if (!cond_var_.wait_until(lock, ping_queued_at_ + kWarningTimeout,
-                              finished)) {
-      const auto queue_ms =
-          ping_dispatched_at_ == Clock::time_point{}
-              ? -1
-              : std::chrono::duration_cast<std::chrono::milliseconds>(
-                    ping_dispatched_at_ - ping_queued_at_)
-                    .count();
-      LOG_WARN(
-          "WebSocket heartbeat delayed: seq={} io_queue_ms={} "
-          "callback_queue_ms={} callback_execution_ms={} timeout_ms=15000",
-          ping_sequence_, queue_ms, callback_queue_ms_.load(),
-          callback_execution_ms_.load());
-      if (!cond_var_.wait_until(lock, ping_queued_at_ + kPongTimeout,
-                                finished)) {
+    auto warn_at = ping_queued_at_ + kWarningTimeout;
+    while (running_ && !ping_send_failed_ && !pending_ping_payload_.empty()) {
+      const auto deadline = std::min(ping_queued_at_ + kPongTimeout, resume_probe_deadline_);
+      const auto now = Clock::now();
+      if (now >= deadline) {
         LOG_WARN(
             "Pong timeout exceeded: seq={} dispatched={} last_rtt_ms={}; "
             "reconnecting",
@@ -782,8 +864,21 @@ void WsClient::PingLoop(websocketpp::connection_hdl hdl, asio::ip::tcp::endpoint
             last_pong_rtt_ms_);
         break;
       }
+      if (now >= warn_at) {
+        const auto queue_ms = ping_dispatched_at_ == Clock::time_point{} ? -1 :
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                ping_dispatched_at_ - ping_queued_at_).count();
+        LOG_WARN("WebSocket heartbeat delayed: seq={} io_queue_ms={} "
+                 "callback_queue_ms={} callback_execution_ms={} timeout_ms={}",
+                 ping_sequence_, queue_ms, callback_queue_ms_.load(),
+                 callback_execution_ms_.load(),
+                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                     deadline - ping_queued_at_).count());
+        warn_at = Clock::time_point::max();
+      }
+      cond_var_.wait_until(lock, std::min(warn_at, deadline));
     }
-    if (ping_send_failed_) break;
+    if (ping_send_failed_ || !pending_ping_payload_.empty()) break;
   }
   pending_ping_payload_.clear();
   const bool connection_lost = running_.exchange(false);
@@ -825,16 +920,18 @@ bool WsClient::OnTlsVerify(bool preverified,
     return true;
   }
 
+  // A tunnel must authenticate the ID server named in the original URI.
 #if defined(__ANDROID__)
-  // A valid CA chain alone does not authenticate the configured endpoint.
-  // Verify DNS names and IP SANs using the same host used by WebSocket SNI.
-  if (preverified &&
+  constexpr bool verify_hostname = true;
+#else
+  const bool verify_hostname = !proxy_uri_.empty();
+#endif
+  if (verify_hostname && preverified &&
       !websocketpp::lib::asio::ssl::host_name_verification(
           websocketpp::uri(uri_).get_host())(preverified, ctx)) {
     X509_STORE_CTX_set_error(ctx.native_handle(), X509_V_ERR_HOSTNAME_MISMATCH);
     preverified = false;
   }
-#endif
   if (!preverified) {
 #if defined(__ANDROID__)
     LogTlsVerificationError(ctx.native_handle());
@@ -856,6 +953,10 @@ void WsClient::OnOpen(client* c, websocketpp::connection_hdl hdl) {
   if (shutdown_ || c != GetTransport().endpoint.get()) {
     return;
   }
+  if (probe_callback_) {
+    if (!probe_reported_) { probe_reported_ = true; probe_callback_(MiniRtcProxyWssReady); }
+    return;
+  }
   LOG_INFO("WebSocket connection opened");
 #ifndef NDEBUG
   TraceSignal("websocket_open");
@@ -874,6 +975,17 @@ void WsClient::OnFail(client* c, websocketpp::connection_hdl hdl) {
     return;
   }
   auto con = c->get_con_from_hdl(hdl);
+  if (con && con->get_proxy_status() >= 300)
+    LOG_WARN("Signaling proxy CONNECT rejected: HTTP {}", con->get_proxy_status());
+  if (probe_callback_) {
+    if (!probe_reported_) {
+      probe_reported_ = true;
+      const int http = con ? con->get_proxy_status() : 0;
+      probe_callback_(http >= 300 ? http : socks_status_ ? socks_status_ : tls_failure_count_.load() ? MiniRtcProxyCertificateFailed :
+          MiniRtcProxyConnectionFailed);
+    }
+    return;
+  }
   std::string error_msg = con ? con->get_ec().message() : "unknown";
   websocketpp::lib::error_code ec =
       con ? con->get_ec() : websocketpp::lib::error_code();
@@ -883,6 +995,10 @@ void WsClient::OnFail(client* c, websocketpp::connection_hdl hdl) {
 #endif
 
   const bool certificate_failed = tls_failure_count_.load() > 0;
+  // Record the failed attempt before retrying. Manual reconnects and
+  // server-requested delays share the retry machinery but are not failures.
+  if (!certificate_failed && on_connect_failure_)
+    QueueCallback([](WsClient& self) { self.on_connect_failure_(); });
   // WebSocket++ may overwrite this during shutdown. Debug builds preserve the
   // original handshake result separately through the diagnostic observer.
   const auto transport_error = con ? con->get_transport_ec()
@@ -932,7 +1048,7 @@ void WsClient::OnFail(client* c, websocketpp::connection_hdl hdl) {
           "with certificate verification enabled");
     }
 
-    if (!shutdown_) ScheduleReconnect(false);
+    if (!shutdown_) AsyncReConnect();
   } else {
     LOG_WARN("Connection failed (non-TLS error): {}", error_msg);
     if (!shutdown_) {
@@ -942,6 +1058,7 @@ void WsClient::OnFail(client* c, websocketpp::connection_hdl hdl) {
 }
 
 void WsClient::OnClose(client* c, websocketpp::connection_hdl hdl) {
+  if (probe_callback_) return;
   if (c != GetTransport().endpoint.get()) {
     return;
   }
@@ -951,15 +1068,18 @@ void WsClient::OnClose(client* c, websocketpp::connection_hdl hdl) {
     diagnostics->Event("websocket_closed",
                        con ? con->get_ec() : websocketpp::lib::error_code{});
 #endif
-  // blank/abnormal_close means the transport died without a close frame, which
-  // is what separates a server-initiated shutdown from a network drop.
   const websocketpp::close::status::value close_code =
       con ? con->get_remote_close_code()
           : websocketpp::close::status::blank;
+  const bool server_restart =
+      close_code == websocketpp::close::status::service_restart ||
+      (close_code == websocketpp::close::status::going_away &&
+       con->get_remote_close_reason() == "Server shutdown");
   LOG_WARN("Signaling transport closed: code={}", static_cast<int>(close_code));
   StopPingLoop();
-  if (!shutdown_ && ws_status_ != WsReconnecting) {
-    AsyncReConnect();
+  if (server_restart || ws_status_ != WsReconnecting) {
+    ScheduleReconnect(server_restart ? ReconnectRequest::ServerRestart
+                                     : ReconnectRequest::Automatic);
   }
 }
 
@@ -1007,11 +1127,13 @@ bool WsClient::OnPong(websocketpp::connection_hdl hdl, std::string msg) {
     next_heartbeat_report_ = now + std::chrono::seconds(60);
   }
   pending_ping_payload_.clear();
+  resume_probe_deadline_ = Clock::time_point::max();
   cond_var_.notify_all();
   return true;
 }
 
 void WsClient::OnMessage(websocketpp::connection_hdl hdl, client::message_ptr msg) {
+  if (probe_callback_) return;
   {
     std::lock_guard lock(ping_mtx_);
     const auto transport = GetTransport();

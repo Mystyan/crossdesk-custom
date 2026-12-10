@@ -35,7 +35,11 @@ uint16_t SequenceNumberAt(uint16_t start_sequence_number, uint32_t offset) {
   return static_cast<uint16_t>(start_sequence_number + offset);
 }
 
-constexpr int64_t kMaxFrameAssemblyMs = 1500;
+// A large desktop keyframe can take several seconds to serialize on TURN.
+// The RTT-based no-progress deadline still abandons stalled frames promptly.
+constexpr int64_t FrameAssemblyLimitMs(bool keyframe) {
+  return keyframe ? 5000 : 1500;
+}
 
 bool IsH264KeyFrame(const uint8_t* data, size_t size) {
   if (!data) {
@@ -279,6 +283,11 @@ void RtpVideoReceiver::SetFecEnabled(bool enabled) {
 }
 
 void RtpVideoReceiver::InsertRtpPacket(RtpPacket& packet) {
+  // Count each received RTP packet before RTX restoration or FEC reconstruction.
+  if (io_statistics_) {
+    io_statistics_->UpdateVideoInboundBytes(static_cast<uint32_t>(packet.Size()));
+    io_statistics_->IncrementVideoInboundRtpPacketCount();
+  }
   const bool repair = packet.PayloadType() == rtp::PAYLOAD_TYPE::RS_FEC;
   const bool obsolete_repair = repair && IsFrameTimestampObsolete(packet.Timestamp());
   FecSymbols recovered;
@@ -305,8 +314,6 @@ void RtpVideoReceiver::InsertRtpPacket(RtpPacket& packet) {
       received.SetAbsoluteSendTimeExtensionId(abs_send_time_ext_id_);
       receive_side_congestion_controller_.OnReceivedPacket(received,
                                                            MediaType::VIDEO);
-      if (repair && io_statistics_)
-        io_statistics_->UpdateVideoInboundBytes(static_cast<uint32_t>(packet.Size()));
     }
   }
   for (const auto& bytes : recovered) {
@@ -387,13 +394,6 @@ void RtpVideoReceiver::InsertMediaPacket(RtpPacket& rtp_packet,
     // sequence tracker or create an unrepairable media NACK gap.
     receive_side_congestion_controller_.OnReceivedPacket(
         rtp_packet_received, MediaType::VIDEO);
-    last_recv_bytes_ = static_cast<uint32_t>(rtp_packet.PayloadSize());
-    total_rtp_payload_recv_ += last_recv_bytes_;
-    ++total_rtp_packets_recv_;
-    if (io_statistics_) {
-      io_statistics_->UpdateVideoInboundBytes(last_recv_bytes_);
-      io_statistics_->IncrementVideoInboundRtpPacketCount();
-    }
     return;
   }
 
@@ -441,17 +441,8 @@ void RtpVideoReceiver::InsertMediaPacket(RtpPacket& rtp_packet,
     has_received_media_packet_.store(true);
   }
 
-  last_recv_bytes_ = static_cast<uint32_t>(rtp_packet.PayloadSize());
-  total_rtp_payload_recv_ += static_cast<uint32_t>(rtp_packet.PayloadSize());
-  total_rtp_packets_recv_++;
-
-  if (io_statistics_) {
-    io_statistics_->UpdateVideoInboundBytes(last_recv_bytes_);
-    io_statistics_->IncrementVideoInboundRtpPacketCount();
-    if (!is_recovered) {
-      io_statistics_->UpdateVideoPacketLossCount(
-          media_packet->SequenceNumber());
-    }
+  if (io_statistics_ && !is_recovered) {
+    io_statistics_->UpdateVideoPacketLossCount(media_packet->SequenceNumber());
   }
 
   const bool is_media_padding =
@@ -1045,7 +1036,7 @@ bool RtpVideoReceiver::IsReceivingKeyFrame() {
   for (const auto& [_, frame] : pending_frames_) {
     if (frame.is_keyframe &&
         (frame.is_complete ||
-         (now_ms - frame.arrival_time <= kMaxFrameAssemblyMs &&
+         (now_ms - frame.arrival_time <= FrameAssemblyLimitMs(true) &&
           now_ms - frame.last_progress_time <= timing.soft_deadline_ms)))
       return true;
   }
@@ -1216,24 +1207,33 @@ bool RtpVideoReceiver::Process() {
       recovery_timestamp = it->first;
       recovery_request_generation = it->second.request_generation;
       const int64_t frame_age_ms = now_ms - it->second.arrival_time;
+      const int64_t assembly_limit_ms = FrameAssemblyLimitMs(it->second.is_keyframe);
       const auto missing_since =
           nack_ ? nack_->FirstMissingTime(it->second.last_sequence_number)
                 : std::nullopt;
       const bool has_blocking_nacks = missing_since.has_value();
-      // Separate packet serialization from loss repair. A gap discovered late
-      // in a large frame still gets an RTT-based repair window. Forward
-      // progress and promotion to the head of the queue never restart it.
-      const int64_t recovery_age_ms =
+      int64_t recovery_age_ms =
           missing_since
               ? now_ms - missing_since->ms()
               : (!it->second.is_complete
                      ? now_ms - it->second.last_progress_time
                      : frame_age_ms);
+      const bool waiting_for_sync =
+          awaiting_keyframe_ || !last_complete_frame_ts_;
+      const bool assembling_keyframe =
+          it->second.is_keyframe && !it->second.is_complete;
+      if (assembling_keyframe && has_blocking_nacks) {
+        // A resumed display already has a decoded frame. Its new keyframe
+        // still needs a repair window while fresh fragments are arriving.
+        recovery_age_ms =
+            std::min(recovery_age_ms, now_ms - it->second.last_progress_time);
+      }
       const bool is_older_than_decoded_frame =
           last_complete_frame_ts_.has_value() &&
           !webrtc::AheadOf(it->first, *last_complete_frame_ts_);
       bool newer_complete_keyframe_available = false;
-      if ((awaiting_keyframe_ || it->second.recovery_escalated) &&
+      if ((assembling_keyframe || waiting_for_sync ||
+           it->second.recovery_escalated) &&
           !(it->second.is_complete && it->second.is_keyframe)) {
         for (auto keyframe_it = std::next(it);
              keyframe_it != pending_frames_.end(); ++keyframe_it) {
@@ -1250,8 +1250,7 @@ bool RtpVideoReceiver::Process() {
         dropped_frame = true;
         pending_frames_.erase(it);
       } else if (newer_complete_keyframe_available) {
-        // A complete synchronization point is already available. Do not let
-        // an older incomplete delta frame hold it behind another timeout.
+        // Present the newer synchronization point without waiting for repair.
         awaiting_keyframe_ = true;
         dropped_timestamp = it->first;
         dropped_frame = true;
@@ -1267,8 +1266,8 @@ bool RtpVideoReceiver::Process() {
         MarkFrameDiscardedLocked(dropped_timestamp);
         pending_frames_.erase(it);
       } else if (it->second.is_complete &&
-                 (!has_blocking_nacks || (awaiting_keyframe_ && it->second.is_keyframe)) &&
-                 (it->second.is_keyframe || frame_age_ms <= kMaxFrameAssemblyMs)) {
+                 (!has_blocking_nacks || it->second.is_keyframe) &&
+                 (it->second.is_keyframe || frame_age_ms <= assembly_limit_ms)) {
         if (frame_admission_ && !frame_admission_(it->second.is_keyframe)) {
           recovery_admission_stalls_.fetch_add(1, std::memory_order_relaxed);
           // Decoder admission has no readiness callback. Retry only while a
@@ -1282,7 +1281,9 @@ bool RtpVideoReceiver::Process() {
           if (now_ms - *since < video_recovery::kDecodeOutputTimeoutMs) break;
           recovery_timed_out = true;
         } else {
-          if (awaiting_keyframe_ && nack_ && it->second.last_sequence_number) {
+          // All packets of this keyframe have been assembled. Earlier losses
+          // cannot invalidate it or the deltas that reference it.
+          if (it->second.is_keyframe && nack_ && it->second.last_sequence_number) {
             nack_->ClearUpTo(*it->second.last_sequence_number);
           }
           awaiting_keyframe_ = false;
@@ -1293,7 +1294,7 @@ bool RtpVideoReceiver::Process() {
           completed_frame = std::move(it->second.frame);
           pending_frames_.erase(it);
         }
-      } else if (frame_age_ms > kMaxFrameAssemblyMs ||
+      } else if (frame_age_ms > assembly_limit_ms ||
                  recovery_age_ms > recovery_timing.hard_deadline_ms) {
         recovery_timed_out = true;
       } else if (!it->second.recovery_escalated &&
@@ -1322,7 +1323,7 @@ bool RtpVideoReceiver::Process() {
           threshold = recovery_timing.soft_deadline_ms +
                       recovery_timing.soft_fir_confirmation_delay_ms;
         }
-        const auto delay = std::min(kMaxFrameAssemblyMs - frame_age_ms,
+        const auto delay = std::min(assembly_limit_ms - frame_age_ms,
                                     threshold - recovery_age_ms);
         RequestProcess(
             std::chrono::milliseconds(std::max<int64_t>(1, delay + 1)));

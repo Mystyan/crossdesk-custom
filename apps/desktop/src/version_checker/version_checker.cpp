@@ -20,12 +20,14 @@
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace crossdesk {
 
 namespace {
 
+// This fork publishes its manifest and assets from GitHub releases.
 constexpr const char* kManifestOrigin = "https://github.com";
 constexpr const char* kManifestPath =
     "/Mystyan/crossdesk-custom/releases/latest/download/version.json";
@@ -37,7 +39,9 @@ constexpr const char* kAssetPrefix =
 void LogHttpError(const httplib::Result& result) {
   LOG_WARN("Failed to fetch version.json: error={}, message={}",
            static_cast<int>(result.error()), httplib::to_string(result.error()));
-#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+  // The 0.22 header used on Win32 has neither the version-number macro
+  // nor the per-request OpenSSL diagnostics.
+#if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(CPPHTTPLIB_VERSION_NUM)
   LOG_WARN("version.json SSL error={}, OpenSSL error={}", result.ssl_error(),
            result.ssl_openssl_error());
 #endif
@@ -63,8 +67,7 @@ std::string GetEnvPathIfExists(const char* key) {
   return PathExists(path) ? path : "";
 }
 
-std::string FindFirstExistingPath(
-    const std::vector<std::string>& candidates) {
+std::string FindFirstExistingPath(const std::vector<std::string>& candidates) {
   for (const auto& candidate : candidates) {
     if (PathExists(candidate)) {
       return candidate;
@@ -142,6 +145,40 @@ void FillDownloadInfo(const nlohmann::json& manifest,
 }
 #endif
 
+UpdateCheckResult ParseManifest(const std::string& body) {
+  try {
+    const auto manifest = nlohmann::json::parse(body);
+    auto info = ParseVersionInfo(manifest);
+    if (!info) {
+      LOG_WARN("version.json does not contain a valid version");
+      return UpdateCheckError::Failed;
+    }
+    info->download_url = kReleasePageUrl;
+#ifndef __OHOS__
+    const auto platform = updater::PlatformKey(
+        updater::ExecutablePath(),
+#if defined(CROSSDESK_PORTABLE)
+        true
+#else
+        false
+#endif
+    );
+    FillDownloadInfo(manifest, platform, &(*info));
+#if !defined(CROSSDESK_PORTABLE)
+    // Signed envelopes remain optional; this fork publishes assets only.
+    info->update_envelope =
+        updater::SignedDownload(manifest.dump(), platform);
+#endif
+#endif
+    LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
+             info->version, info->release_date, info->patch);
+    return *info;
+  } catch (const std::exception& e) {
+    LOG_WARN("Failed to parse version.json: {}", e.what());
+  }
+  return UpdateCheckError::Failed;
+}
+
 }  // namespace
 
 void ConfigureUpdateHttpClient(httplib::Client& client) {
@@ -159,7 +196,15 @@ void ConfigureUpdateHttpClient(httplib::Client& client) {
 #endif
 }
 
-std::optional<VersionInfo> CheckUpdate() {
+UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
+  // The manifest is served from GitHub rather than the official version
+  // service, so the official proxy route does not carry it. Keep the entry
+  // point functional with the direct GitHub check.
+  (void)proxy;
+  return CheckUpdate();
+}
+
+UpdateCheckResult CheckUpdate() {
   // The GitHub release endpoint is intermittently unreachable behind some
   // networks (DNS, TLS or connect timeouts). A scheduled check should ride
   // over those transient failures instead of reporting a failed update.
@@ -182,6 +227,10 @@ std::optional<VersionInfo> CheckUpdate() {
     auto res = cli.Get(kManifestPath);
     if (!res) {
       LogHttpError(res);
+      if (res.error() == httplib::Error::SSLServerVerification ||
+          res.error() == httplib::Error::SSLServerHostnameVerification) {
+        return UpdateCheckError::CertificateVerification;
+      }
       continue;
     }
     if (res->status != 200) {
@@ -191,42 +240,12 @@ std::optional<VersionInfo> CheckUpdate() {
       if (res->status == 408 || res->status == 429 || res->status >= 500) {
         continue;
       }
-      return std::nullopt;
+      return UpdateCheckError::Failed;
     }
-    try {
-      const auto manifest = nlohmann::json::parse(res->body);
-      auto info = ParseVersionInfo(manifest);
-      if (info) {
-        info->download_url = kReleasePageUrl;
-#ifndef __OHOS__
-        const auto platform = updater::PlatformKey(
-            updater::ExecutablePath(),
-#if defined(CROSSDESK_PORTABLE)
-            true
-#else
-            false
-#endif
-        );
-        FillDownloadInfo(manifest, platform, &(*info));
-#if !defined(CROSSDESK_PORTABLE)
-        // Signed envelopes remain optional; this fork publishes assets only.
-        info->update_envelope =
-            updater::SignedDownload(manifest.dump(), platform);
-#endif
-#endif
-        LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
-                 info->version, info->release_date, info->patch);
-      } else {
-        LOG_WARN("version.json does not contain a valid version");
-      }
-      return info;
-    } catch (const std::exception& e) {
-      LOG_WARN("Failed to parse version.json: {}", e.what());
-      return std::nullopt;
-    }
+    return ParseManifest(res->body);
   }
   LOG_WARN("Failed to fetch version.json after {} attempts", kAttempts);
-  return std::nullopt;
+  return UpdateCheckError::Failed;
 }
 
 }  // namespace crossdesk

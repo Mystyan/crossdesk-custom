@@ -7,6 +7,8 @@
 #ifndef _WS_CLIENT_H_
 #define _WS_CLIENT_H_
 
+#include "../common/network_proxy.h"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -14,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -45,7 +48,8 @@ enum WsStatus {
   WsClosed,
   WsReconnecting,
   WsServerClosed,
-  WsTlsCertError
+  WsTlsCertError,
+  WsServerRestarting
 };
 
 namespace minirtc {
@@ -53,7 +57,8 @@ namespace minirtc {
 class WsClient : public std::enable_shared_from_this<WsClient> {
  public:
   WsClient(std::function<void(const std::string&)> on_receive_msg_cb,
-           std::function<void(WsStatus)> on_ws_status_cb);
+           std::function<void(WsStatus)> on_ws_status_cb, std::string proxy_uri = {},
+           std::function<void()> on_connect_failure = {}, NetworkProxyPtr network_proxy = {});
 
   ~WsClient();
 
@@ -61,6 +66,8 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
   void Shutdown();
 
   int Connect(const std::string& uri);
+  // Install before Connect. A probe completes once and never starts login or retries.
+  void SetProbeCallback(std::function<void(int)> callback) { probe_callback_ = std::move(callback); }
 
   int ReConnect();
 
@@ -72,6 +79,7 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
   void RetryAfter(int seconds);
   void UseServerHeartbeat(int seconds);
   void VerifyConnection();
+  void ResumeConnection();
 
   void Close();
 
@@ -101,6 +109,7 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
 
   void OnMessage(websocketpp::connection_hdl hdl, client::message_ptr msg);
 
+  static void* CreateTurnTlsContext();
  private:
   static void LoadTlsSystemRootCertificates(SSL_CTX* ssl_ctx);
 
@@ -141,8 +150,10 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
 
   void CleanupPendingThreads();
 
-  void ScheduleReconnect(bool force);
-  void StartReconnectLocked(bool force);
+  enum class ReconnectRequest { Automatic, ServerRestart, Manual };
+  void ScheduleReconnect(ReconnectRequest request);
+  void StartReconnectLocked(ReconnectRequest request);
+  void SpreadServerRestartLocked();
 
  private:
   struct Transport {
@@ -174,10 +185,17 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
   // does not start a second connection while the worker is already connecting.
   enum class ReconnectPhase { Idle, Waiting, ReplacingEndpoint, Connecting };
   ReconnectPhase reconnect_phase_ = ReconnectPhase::Idle;
-  bool retry_requested_ = false;
-  bool reconnect_now_ = false;
+  std::optional<ReconnectRequest> queued_retry_;
+  ReconnectRequest waiting_request_ = ReconnectRequest::Automatic;
+  Clock::time_point reconnect_at_{};
+  bool resume_can_skip_delay_ = false;
   std::mutex shutdown_mtx_;
 
+  const std::string proxy_uri_;
+  const NetworkProxyPtr network_proxy_;
+  std::function<void(int)> probe_callback_;
+  bool probe_reported_ = false;
+  int socks_status_ = 0;
   std::string uri_;
   std::shared_ptr<CallbackQueue> callbacks_ = std::make_shared<CallbackQueue>();
   std::thread callback_thread_;
@@ -191,6 +209,7 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
   unsigned int ping_interval_seconds_ = 3;
   int server_heartbeat_seconds_ = 0;
   bool verify_requested_ = false;
+  Clock::time_point resume_probe_deadline_ = Clock::time_point::max();
   Clock::time_point last_server_activity_{};
   // Protected by ping_mtx_. A new ping is sent only after the matching pong.
   std::string pending_ping_payload_;
@@ -209,6 +228,7 @@ class WsClient : public std::enable_shared_from_this<WsClient> {
 
   std::function<void(const std::string&)> on_receive_msg_ = nullptr;
   std::function<void(WsStatus)> on_ws_status_ = nullptr;
+  std::function<void()> on_connect_failure_;
 };
 
 }  // namespace minirtc

@@ -3,16 +3,18 @@ import { common } from '@kit.AbilityKit';
 import { MobileController, MobileState, RemoteDisplay } from '../mobile/MobileController';
 import { MobileRemoteView } from '../mobile/MobileRemoteView';
 import { MobileTheme, MobileSegment, MobileIcon, MobileIconButton, MobilePrimaryButton } from '../mobile/MobileWidgets';
+import { videoFrameRates } from '../mobile/ControllerModels';
 import { RecentDevice } from '../mobile/MobileStore';
 import { AnnouncementItem } from '../mobile/AnnouncementInbox';
 import { AnnouncementSpan, announcementSpans } from '../mobile/AnnouncementText';
 import { util } from '@kit.ArkTS';
-import { KeyboardAvoidMode } from '@kit.ArkUI';
+import { ColorMetrics, KeyboardAvoidMode, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 
 interface LicenseDocument { title: string; asset: string; sha256?: string; }
 interface LicenseComponent { id: string; name: string; license: string; version: string; sourceURL: string; documents: LicenseDocument[]; }
 interface LicenseCatalog { components: LicenseComponent[]; }
 interface SourceMetadata { revision: string; miniRTCRevision: string; isModified: boolean; sourceURL: string; buildDocuments: LicenseDocument[]; }
+interface SettingsRowOptions { label: string; detail: string; expanded: boolean; action: () => void; }
 @Entry
 @Component
 struct Mobile {
@@ -25,6 +27,8 @@ struct Mobile {
   @State private previewToggle: boolean = false;
   @State private privacyText: string = '';
   @State private editingServer: string = '';
+  @State private proxyRemoteSession: boolean = false;
+  @State private editingProxy: string = '';
   @State private editingPort: string = '';
   @State private showPassword: boolean = false;
   @State private accepted: boolean = false;
@@ -53,12 +57,14 @@ struct Mobile {
   onBackPress(): boolean {
     if (this.state.modal === 'connecting') { this.controller?.end(''); return true; }
     if (this.state.modal) { if (this.state.modal !== 'consent') this.dismissModal(); return true; }
-    if (this.state.ready) { this.state.modal = 'disconnect'; return true; }
+    if (this.state.ready) { this.controller?.dismissSessionPanel(); return true; }
     if (this.state.page === 'home') return false;
     this.back(); return true;
   }
   private navigate(page: string): void {
     if (page === 'settings') {
+      this.editingProxy = this.state.signalingProxy;
+      this.proxyRemoteSession = this.state.proxyRemoteSession;
       this.editingServer = this.state.server; this.editingPort = this.state.port;
       this.customServer = this.state.server !== 'crossdesk.mystyan.com' || this.state.port !== '19090';
       this.previewToggle = this.state.previews;
@@ -67,7 +73,7 @@ struct Mobile {
   }
   private back(): void {
     const page = this.state.page;
-    if (page === 'settings' && this.customServer && this.serverExpanded && !this.saveServer()) return;
+    if (page === 'settings' && !this.state.profileDevice && this.serverExpanded && !this.saveServer()) return;
     this.navigate(page === 'document' ? this.state.documentBack : page === 'announcement' ? 'announcements' :
       page === 'component' ? 'licenses' : page === 'licenses' || page === 'source' ? 'about' : page === 'privacy' || page === 'about' ? 'settings' : 'home');
     if (this.state.page === 'home' && !this.state.consent) this.state.modal = 'consent';
@@ -92,9 +98,12 @@ struct Mobile {
   }
   private openAnnouncement(item: AnnouncementItem): void { this.controller?.inbox.markRead(item); this.state.announcement = item; this.navigate('announcement'); }
   private saveServer(): boolean {
-    this.controller?.saveSettings(this.editingServer, this.editingPort);
-    const saved = this.state.server === this.editingServer.trim() && this.state.port === this.editingPort;
-    if (saved) this.serverExpanded = false;
+    const saved = this.controller?.saveSettings(this.editingServer, this.editingPort, this.editingProxy, this.proxyRemoteSession) ?? false;
+    if (saved) {
+      this.editingProxy = this.state.signalingProxy;
+      this.proxyRemoteSession = this.state.proxyRemoteSession;
+      this.serverExpanded = false;
+    }
     return saved;
   }
   private dismissModal(): void {
@@ -138,13 +147,17 @@ struct Mobile {
   }
   @Builder
   SettingRow(label: string, detail: string, action: () => void) {
+    this.SettingsRowButton({ label: label, detail: detail, action: action, expanded: false })
+  }
+  @Builder
+  SettingsRowButton($$: SettingsRowOptions) {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
       Row({ space: 8 }) {
-        Text(label).fontSize(16).fontColor(MobileTheme.ink).layoutWeight(1).textAlign(TextAlign.Start)
-        if (detail) { Text(detail).fontSize(15).fontColor(MobileTheme.secondary).maxLines(1).constraintSize({ maxWidth: '46%' }).textOverflow({ overflow: TextOverflow.Ellipsis }) }
-        MobileIcon({ name: 'chevron', iconExtent: 16, color: '#B7B7BD' })
+        Text($$.label).fontSize(16).fontColor(MobileTheme.ink).layoutWeight(1).textAlign(TextAlign.Start)
+        if ($$.detail) { Text($$.detail).fontSize(15).fontColor(MobileTheme.secondary).maxLines(1).constraintSize({ maxWidth: '46%' }).textOverflow({ overflow: TextOverflow.Ellipsis }) }
+        MobileIcon({ name: 'chevron', iconExtent: 16, color: '#B7B7BD' }).rotate({ angle: $$.expanded ? 90 : 0 })
       }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 16, right: 12, top: 12, bottom: 12 })
-    }.width('100%').padding(0).backgroundColor(Color.White).borderRadius(0).onClick(action).accessibilityText(`${label} ${detail}`)
+    }.width('100%').padding(0).backgroundColor(Color.White).borderRadius(0).onClick($$.action).accessibilityText(`${$$.label} ${$$.detail}`)
   }
   @Builder
   ConnectionCard() {
@@ -348,18 +361,96 @@ struct Mobile {
         }).accessibilityText(tr("保存远程画面预览"))
     }.constraintSize({ minHeight: 52 }).padding({ left: 16, right: 16, top: 8, bottom: 8 }).width('100%')
   }
+  private qualityLabels(): string[] {
+    return [tr("低"), tr("中"), tr("高")].map((label: string, index: number) =>
+      index === this.state.recommendedQuality ? tr("{0}（推荐）", [label]) : label);
+  }
+  @Builder
+  SettingsToggle(title: string, value: boolean, help: string, changed: (value: boolean) => void) {
+    Row() {
+      Text(title).fontSize(16).fontColor(MobileTheme.ink).layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: value }).selectedColor(MobileTheme.green)
+        .onChange(changed).accessibilityText(title).accessibilityDescription(help)
+    }.width('100%').constraintSize({ minHeight: 44 })
+      .gesture(LongPressGesture().onAction(() => { if (help) this.controller?.toast(help); }))
+  }
+  private profileLabel(device?: RecentDevice): string {
+    if (!device) return tr("全局默认设置");
+    const name = device.alias || device.name;
+    return name && name !== device.id ? name + ' · ' + this.formatId(device.id) : this.formatId(device.id);
+  }
+  @Builder
+  ProfileMenu() {
+    Menu() {
+      MenuItem({ content: tr("全局默认设置") }).selectIcon(true).selected(!this.state.profileDevice)
+        .onClick(() => { this.controller?.selectProfile(''); })
+      ForEach(this.state.recent, (device: RecentDevice) => {
+        MenuItem({ content: this.profileLabel(device) }).selectIcon(true).selected(this.state.profileDevice === device.id)
+          .onClick(() => { this.controller?.selectProfile(device.id); })
+      }, (device: RecentDevice) => device.id)
+    }
+  }
   @Builder
   Settings() {
     Column() {
+      this.SectionTitle(tr("会话设置"))
+      Column() {
+        Button(this.profileLabel(this.state.recent.find((d: RecentDevice) => d.id === this.state.profileDevice)) + ' ▾',
+          { type: ButtonType.Normal }).width('100%').constraintSize({ minHeight: 44 })
+          .fontSize(16).fontColor(MobileTheme.blue).backgroundColor(Color.Transparent).bindMenu(this.ProfileMenu())
+        if (this.state.profileDevice) {
+          this.Rule()
+          this.SettingsToggle(tr("使用设备专属设置"), this.state.devicePreferencesEnabled, '',
+            (value: boolean) => this.controller?.setDevicePreferencesEnabled(value))
+        }
+      }.padding(12).width('100%').backgroundColor(Color.White).borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
+      if (!this.state.profileDevice || this.state.devicePreferencesEnabled) { this.SessionSettings() }
+      if (!this.state.profileDevice) { this.ApplicationSettings() }
+    }.width('100%')
+  }
+  @Builder
+  SessionSettings() {
+    Column() {
       this.SectionTitle(tr("鼠标控制"))
       Column() {
+        Text(tr("控制模式")).fontSize(14).fontColor(MobileTheme.ink).width('100%').margin({ bottom: 4 })
         MobileSegment({ labels: [tr("相对位置"), tr("绝对位置")], selection: this.state.relative ? 0 : 1,
           changed: (i: number) => this.controller?.setRelative(i === 0) })
+        Text(tr("虚拟鼠标")).fontSize(14).fontColor(MobileTheme.ink).width('100%').margin({ top: 12, bottom: 4 })
+        MobileSegment({ labels: [tr("显示"), tr("隐藏")], selection: this.state.virtualMouseVisible ? 0 : 1,
+          changed: (i: number) => this.controller?.setVirtualMouseVisible(i === 0) })
+        this.SettingsToggle(tr("虚拟鼠标按键跟随指针"), this.state.mouseBarFollowsPointer, '',
+          (value: boolean) => this.controller?.setMouseBarFollowsPointer(value))
+        this.SettingsToggle(tr("游戏模式"), this.state.gameMode, '', (value: boolean) => this.controller?.setGameMode(value))
+        this.SettingsToggle(tr("原生触控"), this.state.nativeTouch, '', (value: boolean) => this.controller?.setNativeTouch(value))
+      }.padding(12).width('100%').backgroundColor(Color.White).borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
+      Column() {
+        this.SectionTitle(tr("光标贴边时画面行为"))
+      }.width('100%').accessibilityGroup(true).accessibilityDescription(tr("两种模式都可以用双指拖动画面。"))
+        .gesture(LongPressGesture().onAction(() => this.controller?.toast(tr("两种模式都可以用双指拖动画面。"))))
+      Column() {
+        TabSegmentButtonV2({
+          items: new SegmentButtonV2Items([{ text: tr("自动平移") }, { text: tr("保持原位") }]),
+          selectedIndex: this.state.fixedPicture ? 1 : 0,
+          $selectedIndex: (index: number) => this.controller?.setFixedPicture(index === 1),
+          buttonMinHeight: LengthMetrics.vp(32), itemMinHeight: LengthMetrics.vp(28), buttonPadding: LengthMetrics.vp(2),
+          buttonBorderRadius: LengthMetrics.vp(9), itemBorderRadius: LengthMetrics.vp(7),
+          buttonBackgroundColor: ColorMetrics.resourceColor('#E9E9EE'), itemSelectedBackgroundColor: ColorMetrics.resourceColor(Color.White),
+          itemFontSize: LengthMetrics.fp(12), itemSelectedFontSize: LengthMetrics.fp(12),
+          itemFontColor: ColorMetrics.resourceColor(MobileTheme.ink), itemSelectedFontColor: ColorMetrics.resourceColor(MobileTheme.ink)
+        }).width('100%')
       }.padding(12).width('100%').backgroundColor(Color.White).borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
       this.SectionTitle(tr("画面偏好"))
       Column() {
+        Text(tr("偏好模式")).fontSize(14).fontColor(MobileTheme.ink).width('100%').margin({ bottom: 4 })
         MobileSegment({ labels: [tr("帧率优先"), tr("画质优先"), tr("平衡")], selection: this.state.videoPreference,
           changed: (i: number) => this.controller?.setPreference(i) })
+        Text(tr("画面质量")).fontSize(14).fontColor(MobileTheme.ink).width('100%').margin({ top: 12, bottom: 4 })
+        MobileSegment({ labels: this.qualityLabels(), selection: this.state.defaultQuality >= 0 ? this.state.defaultQuality : this.state.recommendedQuality,
+          changed: (i: number) => this.controller?.setDefaultQuality(i) })
+        Text(tr("画面采集帧率")).fontSize(14).fontColor(MobileTheme.ink).width('100%').margin({ top: 12, bottom: 4 })
+        MobileSegment({ labels: videoFrameRates.map((rate: number) => rate + ' fps'), selection: videoFrameRates.indexOf(this.state.defaultRate),
+          changed: (i: number) => this.controller?.setDefaultRate(videoFrameRates[i]) })
       }.padding(12).width('100%').backgroundColor(Color.White).borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
       this.SectionTitle(tr("视频编码"))
       Column() {
@@ -367,39 +458,77 @@ struct Mobile {
           changed: (i: number) => this.controller?.setVideoCodecMode(i) })
       }.padding(12).width('100%').backgroundColor(Color.White).borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
       this.SectionTitle(tr("屏幕方向"))
-      Row() {
-        Text(tr("连接建立后锁定横屏")).fontSize(16).fontColor(MobileTheme.ink).layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.state.autoLandscape }).selectedColor(MobileTheme.green)
-          .onChange((value: boolean) => this.controller?.setAutoLandscape(value)).accessibilityText(tr("连接建立后锁定横屏"))
-      }.padding({ left: 16, right: 16, top: 10, bottom: 10 }).width('100%').backgroundColor(Color.White)
-        .borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
-      Text(tr("默认关闭。开启后，手机连接时进入并保持横屏；关闭时跟随设备方向。平板和多窗口不受影响。"))
-        .fontSize(12).fontColor(MobileTheme.secondary).width('100%').padding({ left: 16, right: 16, top: 8, bottom: 12 })
       Column() {
-        this.SettingRow(tr("服务器"), this.customServer ? tr("自定义") : tr("默认"), () => this.serverExpanded = !this.serverExpanded)
-        if (this.serverExpanded) {
-          this.Rule()
-          Row() {
+        this.SettingsToggle(tr("自动旋转屏幕"), this.state.autoRotate,
+          tr("手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。"),
+          (value: boolean) => this.controller?.setAutoRotate(value))
+      }.padding({ left: 16, right: 16, top: 4, bottom: 4 }).width('100%').backgroundColor(Color.White)
+        .borderRadius(26).border({ width: 0.5, color: MobileTheme.line })
+    }.width('100%')
+  }
+  @Builder
+  ServerField(label: string, value: string, hint: string, type: InputType, changed: (value: string) => void) {
+    Column({ space: 6 }) {
+      Text(label).fontSize(14).fontColor(MobileTheme.ink).width('100%').textAlign(TextAlign.Start)
+      TextInput({ text: value, placeholder: hint }).type(type).fontSize(17).height(48).width('100%')
+        .padding({ left: 14, right: 14 }).borderRadius(12).backgroundColor(MobileTheme.background)
+        .accessibilityText(label).onChange(changed)
+    }.width('100%')
+  }
+  @Builder
+  ServerSettings() {
+    Column() {
+      this.SettingsRowButton({
+        label: tr("服务器"), detail: this.customServer ? tr("自定义") : tr("默认"), expanded: this.serverExpanded,
+        action: () => { if (this.serverExpanded) this.saveServer(); else this.serverExpanded = true; }
+      })
+      if (this.serverExpanded) {
+        this.Rule()
+        Column() {
+          Row({ space: 12 }) {
             Text(tr("使用自定义服务器")).fontSize(16).fontColor(MobileTheme.ink).layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.customServer }).selectedColor(MobileTheme.green).onChange((value: boolean) => {
-              this.customServer = value;
-              if (!value) { this.editingServer = 'crossdesk.mystyan.com'; this.editingPort = '19090'; this.controller?.saveSettings(this.editingServer, this.editingPort); }
-            }).accessibilityText(tr("使用自定义服务器"))
-          }.padding({ left: 16, right: 16, top: 8, bottom: 8 }).width('100%')
-          if (this.customServer) {
-            Column({ space: 8 }) {
-              TextInput({ text: this.editingServer, placeholder: tr("服务器地址") }).fontSize(17).height(48).borderRadius(12)
-                .backgroundColor(MobileTheme.background).onChange((v: string) => this.editingServer = v)
-              TextInput({ text: this.editingPort, placeholder: tr("服务器端口") }).fontSize(17).height(48).borderRadius(12)
-                .backgroundColor(MobileTheme.background).type(InputType.Number).onChange((v: string) => this.editingPort = v)
-              this.Action(tr("完成"), () => { this.saveServer(); })
-            }.padding({ left: 12, right: 12, bottom: 12 }).width('100%')
-          }
-        }
-      }.width('100%').backgroundColor(Color.White).borderRadius(26).clip(true).border({ width: 0.5, color: MobileTheme.line }).margin({ top: 28 })
+            Toggle({ type: ToggleType.Switch, isOn: this.customServer }).selectedColor(MobileTheme.green)
+              .margin(0).onChange((value: boolean) => {
+                this.customServer = value;
+                if (!value) { this.editingServer = 'crossdesk.mystyan.com'; this.editingPort = '19090'; }
+              }).accessibilityText(tr("使用自定义服务器"))
+          }.constraintSize({ minHeight: 48 }).width('100%')
+          Column({ space: 12 }) {
+            if (this.customServer) {
+              this.ServerField(tr("服务器地址"), this.editingServer, 'server.example.com', InputType.Normal,
+                (value: string) => this.editingServer = value)
+              this.ServerField(tr("服务器端口"), this.editingPort, '19090', InputType.Number,
+                (value: string) => this.editingPort = value)
+            }
+            Row({ space: 12 }) {
+              Text(tr("远控数据也使用代理")).layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.proxyRemoteSession })
+                .onChange((value: boolean) => { this.proxyRemoteSession = value; }).accessibilityText(tr("远控数据也使用代理"))
+            }.width('100%')
+            this.ServerField(tr("网络代理"), this.editingProxy, 'proxy:8080', InputType.Normal,
+              (value: string) => this.editingProxy = value)
+          }.width('100%')
+          Text(tr("留空时直接连接。")).fontSize(13).fontColor(MobileTheme.secondary)
+            .width('100%').textAlign(TextAlign.Start).margin({ top: 6 })
+        }.width('100%').padding({ left: 16, right: 16, bottom: 12 })
+        this.Rule()
+        this.Action(tr("完成"), () => { this.saveServer(); })
+      }
+    }.width('100%').backgroundColor(Color.White).borderRadius(26).clip(true)
+      .border({ width: 0.5, color: MobileTheme.line }).margin({ top: 28 })
+  }
+  @Builder
+  ApplicationSettings() {
+    Column() {
+      Column() {
+        this.SettingsToggle(tr("切换应用时进入画中画"), this.state.autoPictureInPicture, '',
+          (value: boolean) => this.controller?.setAutoPictureInPicture(value))
+      }.padding({ left: 16, right: 16, top: 4, bottom: 4 }).width('100%').backgroundColor(Color.White)
+        .borderRadius(26).border({ width: 0.5, color: MobileTheme.line }).margin({ top: 28 })
+      this.ServerSettings()
       Text(this.state.identity ? tr("本机 ID  {0}", [String(this.formatId(this.state.identity))]) : this.state.signalText).fontSize(12).fontColor(MobileTheme.secondary)
         .textAlign(TextAlign.Center).padding({ left: 16, right: 16, top: 12 }).width('100%').copyOption(CopyOptions.LocalDevice)
-      Text(tr("本机仅用于发起连接，没有访问密码。")).fontSize(12).fontColor(MobileTheme.secondary)
+      Text(tr("本设备仅作为控制端使用，无访问密码")).fontSize(12).fontColor(MobileTheme.secondary)
         .textAlign(TextAlign.Center).padding({ left: 16, right: 16, top: 4, bottom: 16 }).width('100%')
       this.SectionTitle(tr("本机配对信息"))
       Column() {
@@ -445,6 +574,8 @@ struct Mobile {
     Column() {
       Column() {
         this.ValueRow(tr("版本"), this.state.version)
+        this.SettingRow(tr("复制诊断 ID"), '', () => this.controller?.copyDiagnostics(false))
+        this.SettingRow(tr("复制最近故障信息"), '', () => this.controller?.copyDiagnostics(true))
         if (this.state.update) {
           this.Rule();
           this.SettingRow(tr("新版本可用"), `v${this.state.update}`, () => this.controller?.platform.openLink('https://github.com/Mystyan/crossdesk-custom/releases/latest'));
@@ -613,6 +744,9 @@ struct Mobile {
           MobileIconButton({ icon: this.showPassword ? 'eye_off' : 'eye', label: this.showPassword ? tr("隐藏密码") : tr("显示密码"), iconExtent: 44,
             action: () => this.showPassword = !this.showPassword })
         }.width('100%').backgroundColor(Color.White).borderRadius(10).border({ width: 0.5, color: MobileTheme.line }).margin({ top: 18 })
+        if (this.state.notice && !this.state.remote.includes(':')) {
+          this.Action(tr("复制最近故障信息"), () => this.controller?.copyDiagnostics(true))
+        }
         if (this.state.notice) { Text(this.state.notice).fontSize(13).fontColor(MobileTheme.red).width('100%').copyOption(CopyOptions.LocalDevice).margin({ top: 8 }) }
         Row({ space: 12 }) {
           Column({ space: 3 }) {
@@ -771,6 +905,9 @@ struct Mobile {
           .fontSize(14).lineHeight(21).fontColor(MobileTheme.secondary).textAlign(TextAlign.Center).width('100%')
       }.padding(24).width('100%')
       this.Rule()
+      if (this.state.modal === 'notice') {
+        this.Action(tr("复制最近故障信息"), () => this.controller?.copyDiagnostics(true))
+      }
       if (this.state.modal === 'notice' || this.state.modal === 'upgrade') { this.Action(tr("知道了"), () => this.dismissModal()) }
       else {
         Row() {

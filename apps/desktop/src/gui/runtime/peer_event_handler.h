@@ -8,11 +8,13 @@
 #define _PEER_EVENT_HANDLER_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
+#include "features/clipboard/clipboard_text_channels.h"
 #include "minirtc.h"
 #include "runtime/session_lifecycle.h"
 #include "runtime/device_login.h"
@@ -20,6 +22,7 @@
 namespace crossdesk {
 
 class GuiRuntime;
+class Thumbnail;
 namespace lan {
 struct Session;
 }
@@ -27,7 +30,7 @@ struct Session;
 // Adapts MiniRTC C callbacks to the GUI runtime.
 class PeerEventHandler {
 public:
-  explicit PeerEventHandler(GuiRuntime &owner);
+  explicit PeerEventHandler(GuiRuntime &owner, std::shared_ptr<Thumbnail> incoming_history = {});
 
   void BindDirect(const std::shared_ptr<lan::Session>& session) {
     direct_ = session;
@@ -35,14 +38,17 @@ public:
   }
   std::string ConnectionKey(const char* id, size_t size) const;
   std::string WireId(const std::string& key) const;
+  std::string UnlockChannelBinding() const;
   bool DataAllowed() const;
+  ClipboardTextChannels& ClipboardText() { return clipboard_text_; }
   DeviceLogin& Login() { return device_login_; }
   bool IsDirect() const { return direct_bound_; }
   void SetDirectPeer(MiniRtcPeerPtr* peer) { direct_peer_ = peer; }
   MiniRtcPeerPtr* DirectPeer() const { return direct_peer_; }
   void FlushEarlyData();
-  void ApplyConnectionStatus(MiniRtcConnectionStatus status, const std::string& id) {
-    DispatchConnectionStatus(status, id.data(), id.size(), this);
+  void ApplyConnectionStatus(MiniRtcConnectionStatus status, const std::string& id,
+                             int64_t connected_at = 0) {
+    DispatchConnectionStatus(status, id.data(), id.size(), this, connected_at);
   }
   bool StopAcceptingIfIdle() { return callbacks_.StopAcceptingIfIdle(); }
   void StopAccepting() { callbacks_.StopAccepting(); }
@@ -79,7 +85,9 @@ public:
 
 private:
   static void DispatchConnectionStatus(MiniRtcConnectionStatus status, const char* id,
-                                       size_t size, void* context);
+                                       size_t size, void* context, int64_t connected_at = 0);
+  std::string HistoryControllerId(const std::string& remote_id) const;
+  void RecordIncomingConnection(const std::string& remote_id, int64_t connected_at);
   static void SendClientInfo(MiniRtcPeerPtr* peer, const std::string& client_id);
   bool QueueEarlyData(const char* data, size_t size, const char* label,
                       size_t label_size);
@@ -91,7 +99,9 @@ private:
   size_t early_data_bytes_ = 0;
 
   GuiRuntime& owner_;
+  const std::shared_ptr<Thumbnail> incoming_history_;
   DeviceLogin device_login_;
+  ClipboardTextChannels clipboard_text_;
   gui_detail::SessionCallbackGate callbacks_;
 };
 

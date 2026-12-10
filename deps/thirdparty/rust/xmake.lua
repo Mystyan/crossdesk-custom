@@ -3,7 +3,8 @@ package("rust")
     set_homepage("https://rust-lang.org")
     set_description("Rust is a general-purpose programming language emphasizing performance, type safety, and concurrency.")
 
-    add_versions("1.92.0", "")
+    add_versions("1.95.0", "")
+    add_configs("std_target", {description = "Additional Rust standard library target", type = "string"})
 
     add_deps("ca-certificates", {host = true, private = true})
     add_deps("rustup", {host = true, private = true, system = false})
@@ -25,7 +26,11 @@ package("rust")
             os.setenv("RUSTUP_HOME", rustup_home)
         end
 
-        os.vrunv("rustup", {"install", "--no-self-update", toolchain_name})
+        local args = {"install", "--no-self-update", toolchain_name}
+        if package:config("std_target") then
+            table.join2(args, {"--target", package:config("std_target")})
+        end
+        os.vrunv("rustup", args)
         os.vmv(path.join(rustup_home, "toolchains", toolchain_name, "*"), package:installdir())
 
         -- Keep the Xmake-managed toolchain isolated from rustup after installation.

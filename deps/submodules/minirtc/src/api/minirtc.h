@@ -73,7 +73,9 @@ enum MiniRtcConnectionStatus {
   /// The signaling server could not find the target ID.
   MiniRtcConnectionNoSuchTransmissionId,
   /// The target exists but is not available for joining.
-  MiniRtcConnectionRemoteUnavailable
+  MiniRtcConnectionRemoteUnavailable,
+  /// The enabled network proxy produced no usable local TURN relay candidate.
+  MiniRtcConnectionProxyRelayUnavailable
 };
 
 /// Signaling connection/login events; MiniRtcInit() does not wait for these events.
@@ -91,7 +93,9 @@ enum MiniRtcSignalStatus {
   /// Signaling transport reported server closure.
   MiniRtcSignalServerClosed,
   /// TLS certificate verification failed.
-  MiniRtcSignalTlsCertError
+  MiniRtcSignalTlsCertError,
+  /// The server announced shutdown or restart. The client will reconnect.
+  MiniRtcSignalServerRestarting
 };
 
 /// Observed transport path in a network report, not a requested TURN policy.
@@ -111,7 +115,27 @@ enum MiniRtcTurnMode : uint8_t {
   MiniRtcTurnForceUdp,
   /// Relay-only candidates using TURN/TCP.
   MiniRtcTurnForceTcp,
+  /// Relay-only candidates using all server-issued TURN transports (UDP preferred).
+  MiniRtcTurnForceUdpTcp,
 };
+
+/// Validate before narrowing a persisted or IPC integer to the uint8_t enum.
+inline constexpr bool MiniRtcIsValidTurnMode(int64_t mode)
+{
+    return mode >= MiniRtcTurnDisabled && mode <= MiniRtcTurnForceUdpTcp;
+}
+
+/// Candidate policy is independent of the available server-issued transports.
+inline constexpr bool MiniRtcIsRelayOnly(MiniRtcTurnMode mode)
+{
+    return mode == MiniRtcTurnForceUdp || mode == MiniRtcTurnForceTcp || mode == MiniRtcTurnForceUdpTcp;
+}
+
+inline constexpr const char *MiniRtcTurnModeName(MiniRtcTurnMode mode)
+{
+    constexpr const char *names[] = {"disabled", "auto_udp_tcp", "force_udp", "force_tcp", "force_udp_tcp"};
+    return MiniRtcIsValidTurnMode(mode) ? names[mode] : "invalid";
+}
 
 /// Detailed join rejection category from signaling error_code or legacy reason.
 enum class MiniRtcJoinFailureKind : uint8_t {
@@ -153,12 +177,21 @@ enum MiniRtcVideoQuality {
 };
 
 /// Preferred native video codec. H.265 requires hardware HEVC Main encoding to send and decoding to receive.
-enum class MiniRtcVideoCodec : uint8_t { H264 = 0, AV1 = 1, H265 = 2 };
+enum class MiniRtcVideoCodec : uint8_t {
+  H264 = 0, AV1 = 1, H265 = 2,
+  H264Only = 3  ///< Negotiate only H.264, even if the other peer prefers another codec.
+};
 
 /// Encoding policy for desktop content. Zero selects the low-load policy.
 enum class MiniRtcDesktopEncodingMode : uint8_t {
   LowLoad = 0,        ///< Prefer lower encoder load when supported.
   EncoderDefault = 1  ///< Use the encoder's own rate-control settings.
+};
+
+/// Local encoder application for an outgoing audio stream; not signaled.
+enum class MiniRtcAudioContentType : uint8_t {
+  Speech = 0,       ///< Legacy voice-optimized mode (default).
+  SystemAudio = 1  ///< Playback/mixed audio without the speech input filter.
 };
 
 /// Content hint supplied to video encoding and adaptation logic.
@@ -197,6 +230,8 @@ enum MiniRtcNativeVideoFrameType : uint32_t {
   MiniRtcNativeVideoFrameD3D11Nv12 = 5,
   /// Decoded NV12 texture on the decoder device (Windows output).
   MiniRtcNativeVideoFrameD3D11DecodedNv12 = 6,
+  /// Output-only OHCodec buffer. See harmony_codec in the payload.
+  MiniRtcNativeVideoFrameHarmonyCodec = 7,
 };
 
 /// NV12 planes in CPU memory. Strides are bytes per row, including padding.
@@ -238,6 +273,12 @@ typedef struct {
 typedef union {
   MiniRtcCpuNv12Frame cpu_nv12;
   MiniRtcAndroidMediaCodecFrame android_media_codec;
+  /// render(owner, OHNativeWindow*) submits once. A null window detaches the
+  /// target even after submission. Releasing an unused token drops the frame.
+  struct {
+    int (*render)(void* owner, void* native_window);
+    const void* decoder;  /// Stable identity while any output token is retained.
+  } harmony_codec;
   MiniRtcCudaNv12Frame cuda_nv12;
   /// ID3D11Texture2D and its borrowed IDXGIResource::GetSharedHandle value.
   /// Readers acquire and release keyed mutex key 0 while accessing the pixels.
@@ -366,7 +407,8 @@ typedef struct {
  * @brief Per-media and aggregate transport statistics.
  *
  * Native transport reports approximately once per second. Totals sum video,
- * audio, and data counters/rates. In the current implementation,
+ * audio, and data counters/rates. Per-media and total bitrates saturate at
+ * UINT32_MAX bits per second. In the current implementation,
  * total_inbound_stats.loss_rate also sums the three loss fractions: it is not
  * a weighted aggregate and may exceed 1. Availability depends on the backend;
  * an initial login report contains zero counters, unavailable RTT and MiniRtcTraversalUnknown.
@@ -391,6 +433,13 @@ typedef struct MiniRtcNetTrafficStats {
   /// Both are empty for relay paths and before a pair is selected.
   char local_endpoint[64] = {};
   char remote_endpoint[64] = {};
+  /// Name of the latest captured stream if its hardware HEVC encoder stopped
+  /// after repeated timeouts. Otherwise empty.
+  char hevc_timeout_stream[128] = {};
+  /// Transport from this peer to the selected TURN allocation: UDP, TCP or TLS.
+  /// Empty before selection, on direct paths, or when only the remote peer relays.
+  /// This is not the relay candidate's peer-side transport or the proxy tunnel.
+  char relay_protocol[8] = {};
 } MiniRtcNetTrafficStats;
 
 // -----------------------------------------------------------------------------
@@ -722,19 +771,36 @@ MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithLogDirectory(
 MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodec(
     const MiniRtcParams* params, const char* log_directory, MiniRtcVideoCodec codec);
 
-/**
- * @brief Create with an explicit video preference and selection mode.
- * @param codec Highest codec this peer advertises (H.264, H.265 or AV1).
- * @param force When true, the local peer asks the remote side to use exactly
- *        this codec. The request is honoured only when the remote advertises
- *        it; otherwise negotiation falls back to the highest common codec.
- *
- * Without @p force the local peer advertises every supported codec and both
- * sides pick the highest common payload (AV1 > H.265 > H.264).
- */
-MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithVideoCodecMode(
-    const MiniRtcParams* params, const char* log_directory,
-    MiniRtcVideoCodec codec, bool force);
+/// Full ID-session proxy. Strings are copied at creation. Credentials are optional.
+enum { MiniRtcNetworkProxyVersion = 1 };
+typedef struct MiniRtcNetworkProxy {
+  size_t struct_size;
+  uint32_t version;
+  const char* url;
+  const char* username;
+  const char* password;
+} MiniRtcNetworkProxy;
+
+/// Blocking draft check. Opens one verified WSS connection without registering an ID.
+enum MiniRtcProxyCheckResult {
+  MiniRtcProxyWssReady = 0, MiniRtcProxyInvalid = -1, MiniRtcProxyConnectionFailed = -2,
+  MiniRtcProxyCertificateFailed = -3, MiniRtcProxyTimeout = -4
+};
+/// A positive result is the HTTP status of a refused CONNECT. SOCKS5 failures
+/// return -1000 minus the protocol status (method, authentication, or CONNECT).
+MINIRTC_API int MiniRtcCheckNetworkProxy(const MiniRtcNetworkProxy* config, const char* host, int port);
+MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithNetworkProxy(
+    const MiniRtcParams* params, const char* log_directory, MiniRtcVideoCodec codec,
+    const MiniRtcNetworkProxy* config);
+MINIRTC_API int MiniRtcNormalizeNetworkProxy(const char* input, size_t size,
+    char* output, size_t capacity);
+
+/// Create a peer whose signaling connections use an HTTP CONNECT proxy.
+/// Empty proxy selects direct signaling. Returns nullptr for invalid proxy text.
+/// The proxy is copied during creation and reused for every signaling retry.
+MINIRTC_API MiniRtcPeerPtr* MiniRtcCreatePeerWithSignalingProxy(
+    const MiniRtcParams* params, const char* log_directory, MiniRtcVideoCodec codec,
+    const char* proxy);
 
 /**
  * @brief Read configuration and start asynchronous signaling/login.
@@ -821,6 +887,12 @@ MINIRTC_API int MiniRtcDisconnectPeerConnection(
 MINIRTC_API int MiniRtcSendSignalMessage(
     MiniRtcPeerPtr* peer_ptr, const char* message, size_t size);
 
+/// Configure optional per-endpoint diagnostics before MiniRtcInit. Directory is private UTF-8.
+MINIRTC_API int MiniRtcSetDiagnosticDirectory(MiniRtcPeerPtr* peer, const char* directory);
+/// Read current installation details or the most recent local failure, even after a server change.
+MINIRTC_API int MiniRtcReadDiagnosticReport(const char* directory, const char* host, int port,
+                                           bool last_failure, char* output, size_t capacity);
+
 /** Enable versioned public announcements for an identity peer before MiniRtcInit.
  * The directory is copied. Controller and other peers can omit this opt-in. */
 MINIRTC_API int MiniRtcSetAnnouncementCacheDirectory(MiniRtcPeerPtr* peer_ptr,
@@ -838,6 +910,10 @@ MINIRTC_API int MiniRtcReconnectSignal(MiniRtcPeerPtr* peer_ptr);
  * login attempts and reconnect backoff continue on their original schedule. */
 MINIRTC_API int MiniRtcVerifySignal(MiniRtcPeerPtr* peer_ptr);
 
+/** Resume signaling after app suspension. Wake an ordinary reconnect delay or
+ * promptly probe an open socket. Preserve handshakes and server retry delays. */
+MINIRTC_API int MiniRtcResumeSignal(MiniRtcPeerPtr* peer_ptr);
+
 // -----------------------------------------------------------------------------
 // Stream registration
 // -----------------------------------------------------------------------------
@@ -852,9 +928,17 @@ MINIRTC_API int MiniRtcVerifySignal(MiniRtcPeerPtr* peer_ptr);
  */
 MINIRTC_API int MiniRtcAddVideoStream(MiniRtcPeerPtr* peer_ptr, const char* stream_id);
 
-/// Register an outgoing audio stream. Naming, timing, ownership, and return
-/// values follow MiniRtcAddVideoStream; send PCM using MiniRtcSendAudioFrame.
+/// Register an outgoing audio stream with the legacy Speech profile.
+/// Naming, timing, ownership, and return values follow MiniRtcAddVideoStream.
 MINIRTC_API int MiniRtcAddAudioStream(MiniRtcPeerPtr* peer_ptr, const char* stream_id);
+
+/// Register an outgoing audio stream with an explicit local encoder profile.
+/// Call before negotiation, with a unique stream name. The PCM format, Opus
+/// payload, and FEC negotiation are the same as for MiniRtcAddAudioStream.
+/// Returns -1 for an invalid peer, stream name, or content type.
+MINIRTC_API int MiniRtcAddAudioStreamWithContentType(
+    MiniRtcPeerPtr* peer_ptr, const char* stream_id,
+    MiniRtcAudioContentType content_type);
 
 /**
  * @brief Register an application-data stream before session negotiation.
@@ -959,6 +1043,14 @@ MINIRTC_API int MiniRtcSetVideoSendPaused(
  * existence or key-frame delivery, and does not request a remote encoder.
  */
 MINIRTC_API int MiniRtcRequestVideoKeyFrame(MiniRtcPeerPtr* peer_ptr, const char* stream_id);
+
+/** Ask a specific remote RTP sender to refresh a negotiated video stream.
+ * Uses receiver-side RTCP FIR pacing and keeps decoding incoming frames.
+ * Returns 0 if a request was sent, -1 if unavailable or already paced.
+ */
+MINIRTC_API int MiniRtcRequestRemoteVideoKeyFrame(
+    MiniRtcPeerPtr* peer_ptr, const char* remote_id, size_t remote_id_size,
+    const char* stream_id);
 
 /// Request local key frames for all outgoing video streams on current peers.
 /// Return values and asynchronous behavior follow MiniRtcRequestVideoKeyFrame.
@@ -1069,6 +1161,15 @@ MINIRTC_API int MiniRtcCloseDirectSession(MiniRtcPeerPtr* peer);
 /// output pointers return -1. Input is borrowed for the call and read by size.
 MINIRTC_API int MiniRtcParseSignalServerAddress(
     const char* input, size_t input_size, MiniRtcSignalServerAddress* output);
+
+/// Buffer size for a normalized HTTP proxy URL including the terminating NUL.
+enum { MiniRtcSignalingProxyCapacity = 272 };
+
+/// Normalize host:port or an http:// proxy URL. An empty input selects direct
+/// signaling. MiniRtcSignalingProxyCapacity accommodates every supported URL.
+/// Returns -1 for invalid input, credentials, paths, or insufficient space.
+MINIRTC_API int MiniRtcNormalizeSignalingProxy(
+    const char* input, size_t input_size, char* output, size_t output_capacity);
 
 /// Validate a numeric unicast direct-peer address and write canonical text with
 /// a numeric IPv6 scope. Link-local IPv6 requires a local zone. output_capacity

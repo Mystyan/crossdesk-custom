@@ -55,6 +55,28 @@ public:
     }
     return highest;
   }
+  void SetLegacyAudio(const std::string& id, bool enabled) {
+    std::lock_guard lock(mutex_);
+    legacy_audio_[id] = enabled;
+  }
+  void RestoreLegacyAudio(const std::string& id, bool enabled) {
+    std::lock_guard lock(mutex_);
+    // A live command, including an explicit mute, can precede the host snapshot.
+    legacy_audio_.try_emplace(id, enabled);
+  }
+  bool WantsAudio(const std::vector<std::string>& connected) {
+    std::lock_guard lock(mutex_);
+    for (const auto& id : connected) {
+      const auto it = states_.find(id);
+      if (it != states_.end()) {
+        if (it->second.request.audio) return true;
+      } else {
+        const auto legacy = legacy_audio_.find(id);
+        if (legacy != legacy_audio_.end() && legacy->second) return true;
+      }
+    }
+    return false;
+  }
   bool WantsVideo(const std::vector<std::string>& connected) {
     std::lock_guard lock(mutex_);
     for (const auto& id : connected) {
@@ -97,6 +119,7 @@ public:
     std::lock_guard lock(mutex_);
     states_.erase(id);
     frame_rates_.erase(id);
+    legacy_audio_.erase(id);
   }
 
 private:
@@ -106,6 +129,7 @@ private:
     std::unordered_map<std::string, Clock::time_point> next;
   };
   std::mutex mutex_;
+  std::unordered_map<std::string, bool> legacy_audio_;
   std::unordered_map<std::string, State> states_;
   std::unordered_map<std::string, int> frame_rates_;
 };
