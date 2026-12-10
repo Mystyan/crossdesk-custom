@@ -227,7 +227,7 @@ jobs:
     timeout-minutes: 180
     env:
       VERSION_NUM: ${{ needs.prepare.outputs.version }}
-      BUILD_IMAGE: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
+      BUILD_IMAGE: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.1.1-rust1.95.0
     steps:
       # The published build image is larger than the free disk of a stock
       # runner, so free space before pulling it. Keep swap enabled: the Slint

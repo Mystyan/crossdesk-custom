@@ -79,7 +79,6 @@ final class NativeSession implements AutoCloseable {
         if (afterBackground) signalingResumePending = false;
         execute(() -> { if (handle != 0) nVerifySignaling(handle, afterBackground); });
     }
-    }
     private boolean signalReady, joining, started;
     private volatile boolean connected, supportsTextInput, supportsRelativeMouse, supportsNativeTouch, supportsNativePen;
     private volatile RemoteMouseInput.WheelBackend wheelBackend = RemoteMouseInput.WheelBackend.DEFAULT;
