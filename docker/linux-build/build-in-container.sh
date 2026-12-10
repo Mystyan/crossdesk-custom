@@ -36,7 +36,7 @@ for list in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
 done
 
 # --- Ensure minimum Xmake version ----------------------------------------
-current="$(xmake --version 2>&1 | sed -nE 's/.*xmake v([0-9]+\.[0-9]+\.[0-9]+)(\+.*|,.*|[[:space:]].*|$)/\1/p' | head -n 1)"
+current="$(XMAKE_ROOT=y xmake --version 2>&1 | sed -nE 's/.*xmake v([0-9]+\.[0-9]+\.[0-9]+)(\+.*|,.*|[[:space:]].*|$)/\1/p' | head -n 1)"
 if [[ -z "${current}" ]] || ! dpkg --compare-versions "${current}" ge "${XMAKE_MIN_VERSION}"; then
   echo "Upgrading Xmake: found '${current:-none}', need >= ${XMAKE_MIN_VERSION}"
   # The prebuilt linux.x86_64 bundle now requires glibc 2.38, but this image is
@@ -53,7 +53,7 @@ if [[ -z "${current}" ]] || ! dpkg --compare-versions "${current}" ge "${XMAKE_M
   hash -r
 fi
 echo "xmake resolves to: $(command -v xmake)"
-xmake --version
+XMAKE_ROOT=y xmake --version
 
 # --- Verify build image ---------------------------------------------------
 EXPECTED_ARCH="${EXPECTED_ARCH}" bash docker/linux-build/verify-build-image.sh

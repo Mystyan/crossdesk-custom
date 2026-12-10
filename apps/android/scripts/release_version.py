@@ -44,7 +44,7 @@ def resolve_version(version_name, version_code, tag="", patch="0", today=None):
     # The installed versionName must carry the patch: the in-app update check
     # compares it with the patch published in version.json, so a bare X.Y.Z
     # always looks older than X.Y.Z-<patch>.
-    return {"ANDROID_VERSION_NAME": f"{version_name}{suffix}", "ANDROID_VERSION_CODE": str(int(version_code)),
+    return {"ANDROID_VERSION_NAME": version_name, "ANDROID_VERSION_CODE": str(int(version_code)),
             "ANDROID_ARTIFACT_VERSION": artifact_version}
 
 

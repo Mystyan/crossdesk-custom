@@ -600,14 +600,17 @@ void IceTransport::OnGatheringDone(NiceAgent* agent, guint stream_id,
                     reinterpret_cast<GDestroyNotify>(nice_candidate_free));
   LOG_INFO("ICE gathering done: host={} srflx={} relay={}", host_count,
            srflx_count, relay_count);
+  if (using_network_proxy_ && relay_count == 0) {
+    LOG_WARN("Proxy TURN gathering completed without a relay candidate");
+    on_ice_status_change_("proxy_relay_unavailable", remote_user_id_);
+    return;
+  }
 
   // A STUN srflx candidate and a TURN relay are always present when those
   // services are configured, but neither proves that the router will accept
   // inbound packets. Try NAT-PMP/PCP in parallel as well, so a router mapping
   // can still be signalled as a regular candidate for direct P2P.
-  const bool relay_only =
-      turn_mode_ == MiniRtcTurnMode::MiniRtcTurnForceUdp ||
-      turn_mode_ == MiniRtcTurnMode::MiniRtcTurnForceTcp;
+  const bool relay_only = MiniRtcIsRelayOnly(turn_mode_);
   if (!direct_policy_.enabled() && use_trickle_ice_ &&
       !nat_mapping_attempted_ && !relay_only &&
       NatPortMapper::PlatformSupported()) {
@@ -707,12 +710,6 @@ void IceTransport::FinalizeLocalGathering() {
     if (ice_ws_transport_) {
       ice_ws_transport_->Send(message.dump());
     }
-  }
-
-  if (using_network_proxy_ && relay_count == 0) {
-    LOG_WARN("Proxy TURN gathering completed without a relay candidate");
-    on_ice_status_change_("proxy_relay_unavailable", remote_user_id_);
-    return;
   }
 
   if (!use_trickle_ice_) {
