@@ -1490,8 +1490,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
                                   : mode == 3 ? MiniRtcVideoCodec::AV1
                                               : MiniRtcVideoCodec::AV1;
   if (direct) {
-    params.video_codec = codec;
-    _state->controller_peer = MiniRtcCreatePeer(&params);
+    _state->controller_peer = MiniRtcCreatePeerWithVideoCodec(&params, nullptr, codec);
   } else {
     _state->controller_peer = crossdesk::mobile_controller::CreateIdPeer(
         params, _state->signaling_proxy, _state->proxy_remote_session, codec);

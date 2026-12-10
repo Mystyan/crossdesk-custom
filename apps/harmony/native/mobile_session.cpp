@@ -415,8 +415,7 @@ class MobileSession {
                                     : video_codec_mode_==3 ? MiniRtcVideoCodec::AV1
                                                            : MiniRtcVideoCodec::AV1;
       if (direct) {
-        p.video_codec = codec;
-        controller_=MiniRtcCreatePeer(&p);
+        controller_=MiniRtcCreatePeerWithVideoCodec(&p,nullptr,codec);
       } else {
         controller_=mobile_controller::CreateIdPeer(p, proxy_, full_proxy_, codec);
         MiniRtcSetDiagnosticDirectory(controller_, (directory_ + "/diagnostics").c_str());

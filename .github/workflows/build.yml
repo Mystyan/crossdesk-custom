@@ -227,7 +227,7 @@ jobs:
     timeout-minutes: 180
     env:
       VERSION_NUM: ${{ needs.prepare.outputs.version }}
-      BUILD_IMAGE: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.1.1-rust1.95.0
+      BUILD_IMAGE: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
     steps:
       # The published build image is larger than the free disk of a stock
       # runner, so free space before pulling it. Keep swap enabled: the Slint
@@ -263,6 +263,7 @@ jobs:
             -w "${GITHUB_WORKSPACE}" \
             -e LEGAL_VERSION -e EXPECTED_ARCH -e PACKAGE_SCRIPT -e XMAKE_MIN_VERSION \
             -e CUDA_PATH=/usr/local/cuda -e XMAKE_GLOBALDIR=/data \
+            -e EXPECTED_RUST_VERSION=1.92.0 \
             -e HOME=/root -e RUNNER_TEMP=/tmp \
             "${BUILD_IMAGE}" \
             bash docker/linux-build/build-in-container.sh

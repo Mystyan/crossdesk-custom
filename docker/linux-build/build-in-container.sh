@@ -3,6 +3,7 @@
 # Replicates the build-linux job steps without using a GitHub Actions
 # job container, so the runner can free disk space before pulling the image.
 set -euo pipefail
+export XMAKE_ROOT=y
 
 : "${LEGAL_VERSION:?LEGAL_VERSION is required}"
 : "${PACKAGE_SCRIPT:?PACKAGE_SCRIPT is required}"

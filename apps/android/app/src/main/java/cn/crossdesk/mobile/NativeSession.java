@@ -338,7 +338,7 @@ final class NativeSession implements AutoCloseable {
         // While connecting, only probe the signaling path; rebuilding now
         // would race the in-flight join. Once media is up, wait for the route
         // to stabilize and rebuild exactly once.
-        if (!connected) { verifySignaling(); return; }
+        if (!connected) { verifySignaling(false); return; }
         main.removeCallbacks(networkReconnect);
         main.postDelayed(networkReconnect, 5000);
     }
