@@ -60,17 +60,18 @@ XMAKE_ROOT=y xmake --version
 EXPECTED_ARCH="${EXPECTED_ARCH}" bash docker/linux-build/verify-build-image.sh
 
 # --- Ensure desktop build dependencies -----------------------------------
-if ! pkg-config --exists dbus-1 fribidi libdrm fuse fuse3; then
+if ! pkg-config --exists dbus-1 fribidi libdrm fuse fuse3 wayland-client; then
   apt-get update
   apt-get install -y --no-install-recommends \
-    libdbus-1-dev libfribidi-dev libdrm-dev libfuse-dev libfuse3-dev
+    libdbus-1-dev libfribidi-dev libdrm-dev libfuse-dev libfuse3-dev \
+    libwayland-dev libxkbcommon-dev
   rm -rf /var/lib/apt/lists/*
 fi
 if [[ ! -f /opt/crossdesk-pipewire-sdk/include/pipewire-0.3/pipewire/pipewire.h ||
       ! -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils.h ]]; then
   install-crossdesk-pipewire-sdk
 fi
-pkg-config --exists dbus-1 fribidi libdrm fuse fuse3
+pkg-config --exists dbus-1 fribidi libdrm fuse fuse3 wayland-client
 test -f /opt/crossdesk-pipewire-sdk/include/pipewire-0.3/pipewire/pipewire.h
 test -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils.h
 
