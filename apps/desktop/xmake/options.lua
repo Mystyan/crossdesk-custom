@@ -1,4 +1,5 @@
 -- 1.8.22-6: expose NAT mapping, ICE setup time and UDP punch state.
+-- Keep patch numbers monotonic across build dates for in-app updates.
 function setup_options_and_dependencies(enable_dependencies)
     option("CROSSDESK_UPDATE_PUBLIC_KEY")
         set_showmenu(true)

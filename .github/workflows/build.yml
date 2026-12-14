@@ -152,14 +152,19 @@ jobs:
                 tag="${existing}"
                 version="${tag#custom-}"
               else
-                tag="custom-v${base}-${date}"
-                if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
-                  patch=1
-                  while git rev-parse -q --verify "refs/tags/custom-v${base}-${patch}-${date}" >/dev/null; do
-                    patch=$((patch + 1))
-                  done
-                  tag="custom-v${base}-${patch}-${date}"
-                fi
+                # Clients compare the patch number before the build date, so a
+                # new date must not restart the sequence at zero.
+                highest_patch=0
+                tag_pattern="^custom-v${base//./\\.}-([0-9]+)-[0-9]{8}$"
+                while IFS= read -r candidate; do
+                  if [[ "${candidate}" =~ ${tag_pattern} ]]; then
+                    if (( BASH_REMATCH[1] > highest_patch )); then
+                      highest_patch="${BASH_REMATCH[1]}"
+                    fi
+                  fi
+                done < <(git tag --list "custom-v${base}-*")
+                patch=$((highest_patch + 1))
+                tag="custom-v${base}-${patch}-${date}"
               fi
             fi
           fi
