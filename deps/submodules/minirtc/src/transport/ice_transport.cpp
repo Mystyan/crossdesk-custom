@@ -839,7 +839,8 @@ void IceTransport::ReportNetworkStats(MiniRtcNetTrafficStats& stats) {
   on_receive_net_status_report_(user_id_.data(), user_id_.size(), mode, &stats,
                                 remote_user_id_.data(), remote_user_id_.size(),
                                 user_data_);
-  if (mode != MiniRtcTraversalUnknown) ReportConnectionQuality(mode, stats);
+  if (mode != MiniRtcTraversalUnknown && stats.ice_setup_ms > 0)
+    ReportConnectionQuality(mode, stats);
 }
 
 void IceTransport::ReportConnectionQuality(
