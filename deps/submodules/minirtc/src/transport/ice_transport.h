@@ -193,6 +193,8 @@ class IceTransport {
                          gpointer user_ptr);
 
   void ReportNetworkStats(MiniRtcNetTrafficStats& stats);
+  void ReportConnectionQuality(MiniRtcTraversalMode mode,
+                               const MiniRtcNetTrafficStats& stats);
 
   void OnReceiveBuffer(NiceAgent* agent, guint stream_id, guint component_id,
                        guint size, gchar* buffer, gpointer user_ptr);
@@ -293,6 +295,7 @@ class IceTransport {
   std::function<void(bool)> on_selected_route_;
   std::mutex selected_pair_mutex_;
   TraversalType traversal_type_ = TraversalType::TUnknown;
+  std::atomic<int> last_quality_mode_{-1};
   std::string local_endpoint_;
   std::string relay_protocol_;
   std::string remote_endpoint_;

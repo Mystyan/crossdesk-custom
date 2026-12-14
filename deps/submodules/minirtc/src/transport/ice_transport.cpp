@@ -839,6 +839,33 @@ void IceTransport::ReportNetworkStats(MiniRtcNetTrafficStats& stats) {
   on_receive_net_status_report_(user_id_.data(), user_id_.size(), mode, &stats,
                                 remote_user_id_.data(), remote_user_id_.size(),
                                 user_data_);
+  if (mode != MiniRtcTraversalUnknown) ReportConnectionQuality(mode, stats);
+}
+
+void IceTransport::ReportConnectionQuality(
+    MiniRtcTraversalMode mode, const MiniRtcNetTrafficStats& stats) {
+  if (!ice_ws_transport_) return;
+  const int next_mode = static_cast<int>(mode);
+  if (last_quality_mode_.exchange(next_mode, std::memory_order_relaxed) ==
+      next_mode)
+    return;
+  nlohmann::json report = {
+      {"type", "connection_report"},
+      {"user_id", user_id_},
+      {"remote_user_id", remote_user_id_},
+      {"transmission_id", transmission_id_},
+      {"mode", mode == MiniRtcTraversalP2P ? "p2p" : "relay"},
+      {"nat_mapping", stats.nat_mapping},
+      {"nat_port_pattern", stats.nat_port_pattern},
+      {"nat_port_step", stats.nat_port_step},
+      {"nat_samples", stats.nat_samples},
+      {"setup_ms", stats.ice_setup_ms},
+      {"punch_enabled", stats.udp_punch_enabled},
+      {"punch_attempted", stats.udp_punch_attempted},
+      {"punch_upgraded", stats.udp_punch_upgraded},
+      {"relay_protocol", stats.relay_protocol},
+  };
+  ice_ws_transport_->Send(report.dump());
 }
 
 void IceTransport::OnDtlsHandshakeDone(gpointer user_ptr) {
