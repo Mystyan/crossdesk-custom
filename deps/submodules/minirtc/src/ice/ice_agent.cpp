@@ -1024,6 +1024,7 @@ void IceAgent::OnStunMappingStatic(NiceAgent*, NiceCandidate* sample,
            g_get_monotonic_time() / 1000, sequence});
     }
     analysis = AnalyzeNatMappings(samples);
+    self->last_nat_analysis_ = analysis;
   }
   // A single STUN response is still actionable: the punch classifier treats a
   // preserved mapped port as a stable anchor and a rewritten port as a
@@ -1907,6 +1908,15 @@ void IceAgent::OnNiceSelectedPairStatic(NiceAgent* agent, guint stream,
             // Start the trigger delay at relay selection, before READY/DTLS finish.
             self->relay_selected_ms_ = g_get_monotonic_time() / 1000;
           }
+          if (self->punch_started_.load(std::memory_order_relaxed) &&
+              self->relay_selected_ms_ != 0 &&
+              nice_agent_get_selected_pair(agent, stream, component,
+                                           &selected_local, &selected_remote) &&
+              selected_local && selected_remote &&
+              selected_local->type != NICE_CANDIDATE_TYPE_RELAYED &&
+              selected_remote->type != NICE_CANDIDATE_TYPE_RELAYED) {
+            self->punch_upgraded_.store(true, std::memory_order_relaxed);
+          }
           self->MaybeStartDtls();
         }
         if (self->on_new_selected_pair_)
@@ -1951,7 +1961,7 @@ void IceAgent::StopPunch() {
         "mapping_updated={} ice_ready={} dtls_verified={} attempted={}",
         punch_log_id_.load(), punch_remote_supported_.load(),
         punch_mapping_updated_, punch_relay_ready_ms_.load() != 0,
-        dtls_peer_verified_.load(), punch_attempted_);
+        dtls_peer_verified_.load(), punch_attempted_.load());
   }
   punch_attempted_ = true;
   if (punch_source_) {
@@ -2031,6 +2041,7 @@ gboolean IceAgent::PunchTickStatic(gpointer data) {
             std::move(*chosen), deadline, self->punch_log_id_.load(),
             self->punch_retry_supported_.load(),
             self->punch_stable_pair_supported_.load());
+        self->punch_started_.store(true, std::memory_order_relaxed);
         keep = self->punch_runtime_->Begin(now);
       } else {
         const char* reason = deadline <= now ? "upgrade-window-unavailable"

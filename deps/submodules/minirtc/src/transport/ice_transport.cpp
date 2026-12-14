@@ -516,6 +516,16 @@ void IceTransport::OnIceStateChange(NiceAgent* agent, guint stream_id,
     if (state == NICE_COMPONENT_STATE_READY) {
       ice_agent_->StartDtls(offer_peer_);
     }
+    if (state == NICE_COMPONENT_STATE_CONNECTED && ice_setup_ms_.load() == 0 &&
+        clock_) {
+      const int64_t started = ice_started_us_.load();
+      if (started > 0) {
+        const int64_t elapsed_us = clock_->CurrentTimeUs() - started;
+        const int64_t elapsed_ms = elapsed_us > 0 ? elapsed_us / 1000 : 0;
+        ice_setup_ms_.store(static_cast<uint32_t>(
+            std::min<int64_t>(elapsed_ms, UINT32_MAX)));
+      }
+    }
 
     if (availability_change ==
         IcePathAvailabilityChange::BecameAvailable) {
@@ -803,6 +813,19 @@ void IceTransport::OnNewSelectedPair(NiceAgent* agent, guint stream_id,
 
 void IceTransport::ReportNetworkStats(MiniRtcNetTrafficStats& stats) {
   if (!on_receive_net_status_report_) return;
+  stats.ice_setup_ms = ice_setup_ms_.load(std::memory_order_relaxed);
+  if (ice_agent_) {
+    const NatMappingAnalysis analysis = ice_agent_->nat_mapping_analysis();
+    std::snprintf(stats.nat_mapping, sizeof(stats.nat_mapping), "%s",
+                  analysis.mapping.c_str());
+    std::snprintf(stats.nat_port_pattern, sizeof(stats.nat_port_pattern), "%s",
+                  analysis.port_pattern.c_str());
+    stats.nat_port_step = analysis.port_step;
+    stats.nat_samples = static_cast<int32_t>(analysis.samples);
+    stats.udp_punch_enabled = ice_agent_->udp_punch_enabled();
+    stats.udp_punch_attempted = ice_agent_->udp_punch_attempted();
+    stats.udp_punch_upgraded = ice_agent_->udp_punch_upgraded();
+  }
   MiniRtcTraversalMode mode;
   {
     std::lock_guard lock(selected_pair_mutex_);
@@ -1157,6 +1180,11 @@ int IceTransport::SetTransmissionId(const std::string& transmission_id) {
 
 int IceTransport::JoinTransmission() {
   LOG_INFO("Join transmission");
+  if (clock_) {
+    int64_t expected = 0;
+    ice_started_us_.compare_exchange_strong(expected, clock_->CurrentTimeUs(),
+                                            std::memory_order_relaxed);
+  }
 
   if (use_trickle_ice_) {
     SendOffer();

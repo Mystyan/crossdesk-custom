@@ -118,6 +118,20 @@ class IceAgent {
 
   bool IsDtlsHandshakeDone() const { return dtls_handshake_done_; }
 
+  // Latest same-socket STUN mapping analysis. Used by the transport report;
+  // never exposes socket handles or addresses beyond what punch already logs.
+  NatMappingAnalysis nat_mapping_analysis() {
+    std::lock_guard<std::mutex> lock(nat_mutex_);
+    return last_nat_analysis_;
+  }
+  bool udp_punch_enabled() const { return punch_config_.enabled(); }
+  bool udp_punch_attempted() const {
+    return punch_started_.load(std::memory_order_relaxed);
+  }
+  bool udp_punch_upgraded() const {
+    return punch_upgraded_.load(std::memory_order_relaxed);
+  }
+
   bool ExportSrtpKeys(std::vector<uint8_t>& local_key,
                       std::vector<uint8_t>& local_salt,
                       std::vector<uint8_t>& remote_key,
@@ -198,6 +212,7 @@ class IceAgent {
   std::atomic<bool> p2p_enhancement_enabled_{false};
   std::mutex nat_mutex_;
   std::map<std::string, std::vector<NatMappingSample>> nat_samples_;
+  NatMappingAnalysis last_nat_analysis_;
   std::mutex prediction_mutex_;
   RemotePortPredictor port_predictor_;
 
@@ -235,7 +250,9 @@ class IceAgent {
   std::atomic<int64_t> punch_relay_ready_ms_{0};
   int64_t punch_original_deadline_ms_ = 0;
   bool punch_mapping_updated_ = false;
-  bool punch_attempted_ = false;
+  std::atomic<bool> punch_attempted_{false};
+  std::atomic<bool> punch_started_{false};
+  std::atomic<bool> punch_upgraded_{false};
   std::atomic<uint64_t> punch_log_id_{0};
   bool punch_early_control_seen_ = false;
   // Only the owning Nice/DTLS context can export. No keys before fingerprint

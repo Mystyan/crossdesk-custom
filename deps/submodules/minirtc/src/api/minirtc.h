@@ -440,6 +440,24 @@ typedef struct MiniRtcNetTrafficStats {
   /// Empty before selection, on direct paths, or when only the remote peer relays.
   /// This is not the relay candidate's peer-side transport or the proxy tunnel.
   char relay_protocol[8] = {};
+  /// Observed same-socket STUN mapping classification:
+  /// "endpoint-independent", "destination-dependent", "single-sample",
+  /// "insufficient-samples" or empty before the first sample.
+  char nat_mapping[32] = {};
+  /// Observed mapped-port pattern across STUN destinations:
+  /// "stable", "linear-observed", "irregular-observed", "unknown" or empty.
+  char nat_port_pattern[32] = {};
+  /// Mapped-port step when nat_port_pattern is "linear-observed"; 0 otherwise.
+  int32_t nat_port_step = 0;
+  /// Number of distinct STUN destinations used for the mapping analysis.
+  int32_t nat_samples = 0;
+  /// Milliseconds from ICE start to the first connected component; 0 unknown.
+  uint32_t ice_setup_ms = 0;
+  /// UDP relay-upgrade punch: enabled by the local build, attempted on this
+  /// session, and successfully upgraded a relay path to direct media.
+  bool udp_punch_enabled = false;
+  bool udp_punch_attempted = false;
+  bool udp_punch_upgraded = false;
 } MiniRtcNetTrafficStats;
 
 // -----------------------------------------------------------------------------

@@ -6130,10 +6130,31 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   const auto mode = props->traversal_mode_.load();
   const bool direct = mode == MiniRtcTraversalP2P &&
                       status == MiniRtcConnectionConnected;
-  stream->set_stats_connection_mode(UiText(mode == MiniRtcTraversalP2P
-      ? localization::connection_mode_direct[localization_language_index_]
-      : mode == MiniRtcTraversalRelay
-          ? localization::connection_mode_relay[localization_language_index_] : "—"));
+  std::string connection_mode =
+      mode == MiniRtcTraversalP2P
+          ? localization::connection_mode_direct[localization_language_index_]
+          : mode == MiniRtcTraversalRelay
+              ? localization::connection_mode_relay[localization_language_index_]
+              : "—";
+  if (status == MiniRtcConnectionConnected) {
+    if (mode == MiniRtcTraversalP2P && net.nat_samples > 0) {
+      const std::string nat_mapping(net.nat_mapping);
+      if (nat_mapping == "endpoint-independent") {
+        connection_mode += " · EIM";
+      } else if (nat_mapping == "destination-dependent") {
+        connection_mode += " · APDM";
+      }
+      const std::string port_pattern(net.nat_port_pattern);
+      if (port_pattern == "linear-observed" && net.nat_port_step != 0) {
+        connection_mode += " · step " + std::to_string(net.nat_port_step);
+      }
+    }
+    if (net.ice_setup_ms > 0) {
+      connection_mode += " · " + std::to_string(net.ice_setup_ms) + "ms";
+    }
+    if (net.udp_punch_upgraded) connection_mode += " · punch↑";
+  }
+  stream->set_stats_connection_mode(UiText(connection_mode));
   stream->set_stats_local_endpoint(UiText(direct ? net.local_endpoint : ""));
   std::string remote_endpoint = direct ? net.remote_endpoint : "";
   const auto& session = props->lan_session_;

@@ -60,6 +60,11 @@ class NetTrafficStatsCache {
       codecs_.local_decoder.assign(
           stats.video_decoder,
           strnlen(stats.video_decoder, sizeof(stats.video_decoder)));
+      nat_mapping_.assign(stats.nat_mapping,
+                          strnlen(stats.nat_mapping, sizeof(stats.nat_mapping)));
+      nat_port_pattern_.assign(
+          stats.nat_port_pattern,
+          strnlen(stats.nat_port_pattern, sizeof(stats.nat_port_pattern)));
     }
     video_inbound_stats_.Store(stats.video_inbound_stats);
     video_outbound_stats_.Store(stats.video_outbound_stats);
@@ -71,6 +76,15 @@ class NetTrafficStatsCache {
     total_outbound_stats_.Store(stats.total_outbound_stats);
     srtp_active_.store(stats.srtp_active, std::memory_order_relaxed);
     rtt_ms_.store(stats.rtt_ms, std::memory_order_relaxed);
+    nat_port_step_.store(stats.nat_port_step, std::memory_order_relaxed);
+    nat_samples_.store(stats.nat_samples, std::memory_order_relaxed);
+    ice_setup_ms_.store(stats.ice_setup_ms, std::memory_order_relaxed);
+    udp_punch_enabled_.store(stats.udp_punch_enabled,
+                             std::memory_order_relaxed);
+    udp_punch_attempted_.store(stats.udp_punch_attempted,
+                               std::memory_order_relaxed);
+    udp_punch_upgraded_.store(stats.udp_punch_upgraded,
+                              std::memory_order_relaxed);
     connection_latency_.Update(stats.rtt_ms);
     last_report_ms_.store(
         std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -86,6 +100,9 @@ class NetTrafficStatsCache {
       remote_endpoint_.copy(stats.remote_endpoint, sizeof(stats.remote_endpoint) - 1);
       local_encoder_.copy(stats.video_encoder, sizeof(stats.video_encoder) - 1);
       codecs_.local_decoder.copy(stats.video_decoder, sizeof(stats.video_decoder) - 1);
+      nat_mapping_.copy(stats.nat_mapping, sizeof(stats.nat_mapping) - 1);
+      nat_port_pattern_.copy(stats.nat_port_pattern,
+                             sizeof(stats.nat_port_pattern) - 1);
     }
     stats.video_inbound_stats = video_inbound_stats_.Load();
     stats.video_outbound_stats = video_outbound_stats_.Load();
@@ -97,6 +114,15 @@ class NetTrafficStatsCache {
     stats.total_outbound_stats = total_outbound_stats_.Load();
     stats.srtp_active = srtp_active_.load(std::memory_order_relaxed);
     stats.rtt_ms = rtt_ms_.load(std::memory_order_relaxed);
+    stats.nat_port_step = nat_port_step_.load(std::memory_order_relaxed);
+    stats.nat_samples = nat_samples_.load(std::memory_order_relaxed);
+    stats.ice_setup_ms = ice_setup_ms_.load(std::memory_order_relaxed);
+    stats.udp_punch_enabled =
+        udp_punch_enabled_.load(std::memory_order_relaxed);
+    stats.udp_punch_attempted =
+        udp_punch_attempted_.load(std::memory_order_relaxed);
+    stats.udp_punch_upgraded =
+        udp_punch_upgraded_.load(std::memory_order_relaxed);
     return stats;
   }
 
@@ -173,12 +199,20 @@ class NetTrafficStatsCache {
   OutboundStats total_outbound_stats_;
   std::atomic<bool> srtp_active_{false};
   std::atomic<double> rtt_ms_{-1};
+  std::atomic<int32_t> nat_port_step_{0};
+  std::atomic<int32_t> nat_samples_{0};
+  std::atomic<uint32_t> ice_setup_ms_{0};
+  std::atomic<bool> udp_punch_enabled_{false};
+  std::atomic<bool> udp_punch_attempted_{false};
+  std::atomic<bool> udp_punch_upgraded_{false};
   std::atomic<int64_t> last_report_ms_{0};
   ConnectionLatencyStats connection_latency_;
   mutable std::mutex text_mutex_;
   std::string local_encoder_;
   std::string local_endpoint_;
   std::string remote_endpoint_;
+  std::string nat_mapping_;
+  std::string nat_port_pattern_;
   VideoCodecNames codecs_;
 };
 

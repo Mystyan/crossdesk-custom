@@ -288,6 +288,8 @@ class IceTransport {
   bool remote_gathering_done_ = false;
   std::atomic<NiceComponentState> state_{NICE_COMPONENT_STATE_DISCONNECTED};
   IceComponentStateTracker component_state_tracker_;
+  std::atomic<int64_t> ice_started_us_{0};
+  std::atomic<uint32_t> ice_setup_ms_{0};
   std::function<void(bool)> on_selected_route_;
   std::mutex selected_pair_mutex_;
   TraversalType traversal_type_ = TraversalType::TUnknown;
