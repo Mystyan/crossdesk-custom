@@ -1,3 +1,4 @@
+-- 1.8.22-6: expose NAT mapping, ICE setup time and UDP punch state.
 function setup_options_and_dependencies(enable_dependencies)
     option("CROSSDESK_UPDATE_PUBLIC_KEY")
         set_showmenu(true)
