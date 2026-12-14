@@ -68,6 +68,8 @@ inline nlohmann::json NetworkReport(const MiniRtcNetTrafficStats& stats, MiniRtc
     {"natMapping", std::string(stats.nat_mapping, strnlen(stats.nat_mapping, sizeof(stats.nat_mapping)))},
     {"natPortPattern", std::string(stats.nat_port_pattern, strnlen(stats.nat_port_pattern, sizeof(stats.nat_port_pattern)))},
     {"natPortStep", stats.nat_port_step}, {"natSamples", stats.nat_samples},
+    {"natLevel", stats.nat_level},
+    {"natFiltering", std::string(stats.nat_filtering, strnlen(stats.nat_filtering, sizeof(stats.nat_filtering)))},
     {"iceSetupMs", stats.ice_setup_ms},
     {"udpPunch", {{"enabled", stats.udp_punch_enabled},
                   {"attempted", stats.udp_punch_attempted},

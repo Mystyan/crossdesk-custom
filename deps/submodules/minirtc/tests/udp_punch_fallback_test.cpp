@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "ice_utils.h"
+#include "nat_behavior.h"
 #include "punch_config.h"
 #include "punch_coordinator.h"
 #include "punch_protocol.h"
@@ -206,6 +207,42 @@ void TestNegotiationHandshakeStableStable() {
   assert(offer_anchor == "offer" && answer_anchor == "offer");
 }
 
+void TestNatBehaviorClassification() {
+  using minirtc::ClassifyNatBehavior;
+  using minirtc::NatMappingObservation;
+
+  const auto full_cone = ClassifyNatBehavior(
+      {{"192.0.2.1", 3478, "198.51.100.1", 50000},
+       {"192.0.2.2", 3478, "198.51.100.1", 50000}},
+      "endpoint-independent");
+  assert(full_cone.mapping == "endpoint-independent");
+  assert(full_cone.level == 1);
+
+  const auto symmetric = ClassifyNatBehavior(
+      {{"192.0.2.1", 3478, "198.51.100.1", 50000},
+       {"192.0.2.1", 3479, "198.51.100.1", 50001}},
+      "unknown");
+  assert(symmetric.mapping == "address-port-dependent");
+  assert(symmetric.level == 4);
+
+  const auto single = ClassifyNatBehavior(
+      {{"192.0.2.1", 3478, "198.51.100.1", 50000}}, "unknown");
+  assert(single.level == 0);
+  assert(single.mapping == "single-sample");
+
+  const auto direct = ClassifyNatBehavior(
+      {{"192.0.2.1", 3478, "10.0.0.2", 40000},
+       {"192.0.2.2", 3478, "10.0.0.2", 40000}},
+      "endpoint-independent", "10.0.0.2", 40000);
+  assert(direct.level == 6);
+
+  const auto restricted = ClassifyNatBehavior(
+      {{"192.0.2.1", 3478, "198.51.100.1", 50000},
+       {"192.0.2.2", 3478, "198.51.100.1", 50000}},
+      "address-port-dependent");
+  assert(restricted.level == 3);
+}
+
 }  // namespace
 
 int main() {
@@ -213,6 +250,7 @@ int main() {
   TestClassificationAndSelection();
   TestPlanMatrix();
   TestNegotiationHandshakeStableStable();
+  TestNatBehaviorClassification();
   std::cout << "udp_punch_fallback_test: ALL PASSED\n";
   return 0;
 }

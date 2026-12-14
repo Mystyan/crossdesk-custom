@@ -822,6 +822,10 @@ void IceTransport::ReportNetworkStats(MiniRtcNetTrafficStats& stats) {
                   analysis.port_pattern.c_str());
     stats.nat_port_step = analysis.port_step;
     stats.nat_samples = static_cast<int32_t>(analysis.samples);
+    const NatBehavior behavior = ice_agent_->nat_behavior();
+    stats.nat_level = behavior.level;
+    std::snprintf(stats.nat_filtering, sizeof(stats.nat_filtering), "%s",
+                  behavior.filtering.c_str());
     stats.udp_punch_enabled = ice_agent_->udp_punch_enabled();
     stats.udp_punch_attempted = ice_agent_->udp_punch_attempted();
     stats.udp_punch_upgraded = ice_agent_->udp_punch_upgraded();

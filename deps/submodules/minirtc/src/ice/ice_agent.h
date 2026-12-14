@@ -29,6 +29,7 @@
 #include "glib.h"
 #include "ice_server_config.h"
 #include "minirtc.h"
+#include "nat_behavior.h"
 #include "nat_traversal.h"
 #include "nice/agent.h"
 #include "punch_config.h"
@@ -130,6 +131,9 @@ class IceAgent {
   }
   bool udp_punch_upgraded() const {
     return punch_upgraded_.load(std::memory_order_relaxed);
+  }
+  NatBehavior nat_behavior() const {
+    return nat_behavior_probe_ ? nat_behavior_probe_->Result() : NatBehavior{};
   }
 
   bool ExportSrtpKeys(std::vector<uint8_t>& local_key,
@@ -255,6 +259,7 @@ class IceAgent {
   std::atomic<bool> punch_upgraded_{false};
   std::atomic<uint64_t> punch_log_id_{0};
   bool punch_early_control_seen_ = false;
+  std::shared_ptr<NatBehaviorProbe> nat_behavior_probe_;
   // Only the owning Nice/DTLS context can export. No keys before fingerprint
   // verification; output is cleared even on failure.
   bool ExportPunchKeys(punch::Keys& keys, punch::Id& generation) const;

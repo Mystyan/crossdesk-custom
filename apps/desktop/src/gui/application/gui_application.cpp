@@ -6137,6 +6137,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
               ? localization::connection_mode_relay[localization_language_index_]
               : "—";
   if (status == MiniRtcConnectionConnected) {
+    if (net.nat_level > 0) {
+      connection_mode += " · NAT" + std::to_string(net.nat_level);
+    }
     if (mode == MiniRtcTraversalP2P && net.nat_samples > 0) {
       const std::string nat_mapping(net.nat_mapping);
       if (nat_mapping == "endpoint-independent") {

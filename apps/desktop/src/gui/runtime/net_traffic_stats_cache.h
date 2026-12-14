@@ -65,6 +65,9 @@ class NetTrafficStatsCache {
       nat_port_pattern_.assign(
           stats.nat_port_pattern,
           strnlen(stats.nat_port_pattern, sizeof(stats.nat_port_pattern)));
+      nat_filtering_.assign(
+          stats.nat_filtering,
+          strnlen(stats.nat_filtering, sizeof(stats.nat_filtering)));
     }
     video_inbound_stats_.Store(stats.video_inbound_stats);
     video_outbound_stats_.Store(stats.video_outbound_stats);
@@ -78,6 +81,7 @@ class NetTrafficStatsCache {
     rtt_ms_.store(stats.rtt_ms, std::memory_order_relaxed);
     nat_port_step_.store(stats.nat_port_step, std::memory_order_relaxed);
     nat_samples_.store(stats.nat_samples, std::memory_order_relaxed);
+    nat_level_.store(stats.nat_level, std::memory_order_relaxed);
     ice_setup_ms_.store(stats.ice_setup_ms, std::memory_order_relaxed);
     udp_punch_enabled_.store(stats.udp_punch_enabled,
                              std::memory_order_relaxed);
@@ -103,6 +107,8 @@ class NetTrafficStatsCache {
       nat_mapping_.copy(stats.nat_mapping, sizeof(stats.nat_mapping) - 1);
       nat_port_pattern_.copy(stats.nat_port_pattern,
                              sizeof(stats.nat_port_pattern) - 1);
+      nat_filtering_.copy(stats.nat_filtering,
+                          sizeof(stats.nat_filtering) - 1);
     }
     stats.video_inbound_stats = video_inbound_stats_.Load();
     stats.video_outbound_stats = video_outbound_stats_.Load();
@@ -116,6 +122,7 @@ class NetTrafficStatsCache {
     stats.rtt_ms = rtt_ms_.load(std::memory_order_relaxed);
     stats.nat_port_step = nat_port_step_.load(std::memory_order_relaxed);
     stats.nat_samples = nat_samples_.load(std::memory_order_relaxed);
+    stats.nat_level = nat_level_.load(std::memory_order_relaxed);
     stats.ice_setup_ms = ice_setup_ms_.load(std::memory_order_relaxed);
     stats.udp_punch_enabled =
         udp_punch_enabled_.load(std::memory_order_relaxed);
@@ -201,6 +208,7 @@ class NetTrafficStatsCache {
   std::atomic<double> rtt_ms_{-1};
   std::atomic<int32_t> nat_port_step_{0};
   std::atomic<int32_t> nat_samples_{0};
+  std::atomic<int32_t> nat_level_{0};
   std::atomic<uint32_t> ice_setup_ms_{0};
   std::atomic<bool> udp_punch_enabled_{false};
   std::atomic<bool> udp_punch_attempted_{false};
@@ -213,6 +221,7 @@ class NetTrafficStatsCache {
   std::string remote_endpoint_;
   std::string nat_mapping_;
   std::string nat_port_pattern_;
+  std::string nat_filtering_;
   VideoCodecNames codecs_;
 };
 

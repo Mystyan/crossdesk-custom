@@ -249,6 +249,22 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
   punch_attempted_ = false;
   punch_relay_ready_ms_ = 0;
   punch_original_deadline_ms_ = 0;
+  if (nat_behavior_probe_) {
+    nat_behavior_probe_->Stop();
+    nat_behavior_probe_.reset();
+  }
+  if (!direct_policy_.enabled() && !MiniRtcIsRelayOnly(turn_mode_) &&
+      !ice_config_.proxy) {
+    std::vector<NatProbeEndpoint> endpoints;
+    for (const auto& server : ice_config_.servers) {
+      if (!server.tcp) endpoints.push_back({server.host, server.port});
+    }
+    if (!endpoints.empty()) {
+      nat_behavior_probe_ =
+          std::make_shared<NatBehaviorProbe>(std::move(endpoints));
+      nat_behavior_probe_->Start();
+    }
+  }
   ++punch_epoch_;  // Invalidates all observation/handle work from an earlier
                    // Create.
   {

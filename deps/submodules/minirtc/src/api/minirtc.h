@@ -451,6 +451,13 @@ typedef struct MiniRtcNetTrafficStats {
   int32_t nat_port_step = 0;
   /// Number of distinct STUN destinations used for the mapping analysis.
   int32_t nat_samples = 0;
+  /// Same-socket UDP NAT level (0 unmeasured, 1 full cone, 2 address
+  /// restricted, 3 port restricted, 4 symmetric, 5 cone/unknown filtering,
+  /// 6 no NAT, 7 no NAT/filtered). Compatible with fastp2p's natLevel.
+  int32_t nat_level = 0;
+  /// "endpoint-independent", "address-dependent",
+  /// "address-port-dependent" or "unknown".
+  char nat_filtering[24] = {};
   /// Milliseconds from ICE start to the first connected component; 0 unknown.
   uint32_t ice_setup_ms = 0;
   /// UDP relay-upgrade punch: enabled by the local build, attempted on this
