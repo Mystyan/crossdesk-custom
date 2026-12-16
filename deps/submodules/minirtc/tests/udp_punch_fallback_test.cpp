@@ -1,11 +1,15 @@
+#include <atomic>
+#include <chrono>
 #include <iostream>
 #include <queue>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ice_utils.h"
 #include "nat_behavior.h"
 #include "punch_config.h"
+#include "tcp_punch.h"
 #include "punch_coordinator.h"
 #include "punch_protocol.h"
 #include "punch_scheduler.h"
@@ -243,6 +247,70 @@ void TestNatBehaviorClassification() {
   assert(restricted.level == 3);
 }
 
+void TestTcpStunParsing() {
+  uint8_t frame[2 + 20 + 12] = {};
+  frame[0] = 0;
+  frame[1] = 12;
+  uint8_t* message = frame + 2;
+  message[0] = 0x01;
+  message[1] = 0x01;
+  message[2] = 0x00;
+  message[3] = 12;
+  message[4] = 0x21;
+  message[5] = 0x12;
+  message[6] = 0xA4;
+  message[7] = 0x42;
+  // Transaction ID bytes 8..19 stay zero for this synthetic response.
+  uint8_t* attribute = message + 20;
+  attribute[0] = 0x00;
+  attribute[1] = 0x20;
+  attribute[2] = 0x00;
+  attribute[3] = 0x08;
+  attribute[4] = 0x00;
+  attribute[5] = 0x01;
+  const uint16_t xor_port = 54321 ^ 0x2112;
+  attribute[6] = static_cast<uint8_t>(xor_port >> 8);
+  attribute[7] = static_cast<uint8_t>(xor_port);
+  const uint8_t address[4] = {203, 0, 113, 5};
+  const uint8_t cookie[4] = {0x21, 0x12, 0xA4, 0x42};
+  for (size_t i = 0; i < 4; ++i)
+    attribute[8 + i] = static_cast<uint8_t>(address[i] ^ cookie[i]);
+
+  minirtc::TcpPunchEndpoint mapped;
+  assert(minirtc::ParseTcpStunBinding(frame, sizeof(frame), mapped));
+  assert(mapped.ip == "203.0.113.5");
+  assert(mapped.port == 54321);
+
+  frame[1] = 8;  // Truncated body must fail.
+  assert(!minirtc::ParseTcpStunBinding(frame, sizeof(frame), mapped));
+}
+
+void TestTcpPunchLoopback() {
+  using minirtc::TcpPunchAttempt;
+  using minirtc::TcpPunchEndpoint;
+  using minirtc::TcpPunchResult;
+  const uint16_t base = static_cast<uint16_t>(
+      50000 + std::chrono::steady_clock::now().time_since_epoch().count() %
+                  10000);
+  const TcpPunchEndpoint a{"127.0.0.1", base};
+  const TcpPunchEndpoint b{"127.0.0.1", static_cast<uint16_t>(base + 1)};
+  std::atomic<int> ready{0};
+  TcpPunchResult first, second;
+  std::thread left([&] {
+    ++ready;
+    while (ready.load() < 2) std::this_thread::yield();
+    TcpPunchAttempt(a, b, 1500, first);
+  });
+  std::thread right([&] {
+    ++ready;
+    while (ready.load() < 2) std::this_thread::yield();
+    TcpPunchAttempt(b, a, 1500, second);
+  });
+  left.join();
+  right.join();
+  assert(first.connected && second.connected);
+}
+
 }  // namespace
 
 int main() {
@@ -251,6 +319,8 @@ int main() {
   TestPlanMatrix();
   TestNegotiationHandshakeStableStable();
   TestNatBehaviorClassification();
+  TestTcpStunParsing();
+  TestTcpPunchLoopback();
   std::cout << "udp_punch_fallback_test: ALL PASSED\n";
   return 0;
 }

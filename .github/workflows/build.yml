@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - main
+      - feature/tcp-punch
     tags:
       - "custom-v*"
     paths-ignore:
