@@ -10,7 +10,6 @@ on:
   push:
     branches:
       - main
-      - feature/fastp2p-symmetric-punch
     tags:
       - "custom-v*"
     paths-ignore:
