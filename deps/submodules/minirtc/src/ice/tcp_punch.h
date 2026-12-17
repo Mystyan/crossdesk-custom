@@ -87,8 +87,12 @@ bool TcpPunchAttempt(const TcpPunchEndpoint& local,
                      TcpPunchResult& result);
 
 // STUN Binding over TCP (RFC 5389 7.2.2) to learn the mapped TCP endpoint.
+// When `local_port` is non-zero the probe binds that port first, so the punch
+// can reuse the same NAT mapping. `local` receives the bound local endpoint.
 bool TcpStunProbe(const TcpPunchEndpoint& server, int timeout_ms,
-                  TcpPunchEndpoint& mapped, std::string& error);
+                  TcpPunchEndpoint& mapped, std::string& error,
+                  uint16_t local_port = 0,
+                  TcpPunchEndpoint* local = nullptr);
 
 }  // namespace minirtc
 

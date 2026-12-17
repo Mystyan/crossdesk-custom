@@ -133,6 +133,35 @@ inline bool SupportsRelayUpgrade(const std::string& sdp) {
   return HasIceAttribute(sdp, kRelayUpgradeAttribute);
 }
 
+inline constexpr char kTcpPunchAttribute[] = "a=x-minirtc-tcp-punch:";
+
+// Parse the peer's observed TCP endpoint from an SDP or candidate payload.
+inline bool ParseTcpPunchAttribute(const std::string& sdp, std::string& ip,
+                                   uint16_t& port) {
+  const std::string prefix = kTcpPunchAttribute;
+  std::istringstream lines(sdp);
+  std::string line;
+  while (std::getline(lines, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind(prefix, 0) != 0) continue;
+    const std::string value = line.substr(prefix.size());
+    const auto colon = value.rfind(':');
+    if (colon == std::string::npos || colon == 0) return false;
+    ip = value.substr(0, colon);
+    const std::string text = value.substr(colon + 1);
+    if (text.empty() || text.size() > 5) return false;
+    int number = 0;
+    for (char c : text) {
+      if (c < '0' || c > '9') return false;
+      number = number * 10 + (c - '0');
+    }
+    if (number <= 0 || number > 65535) return false;
+    port = static_cast<uint16_t>(number);
+    return true;
+  }
+  return false;
+}
+
 inline bool SupportsP2pEnhancement(const std::string& sdp) {
   return HasIceAttribute(sdp, kP2pEnhancementAttribute);
 }

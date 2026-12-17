@@ -829,6 +829,9 @@ void IceTransport::ReportNetworkStats(MiniRtcNetTrafficStats& stats) {
     stats.udp_punch_enabled = ice_agent_->udp_punch_enabled();
     stats.udp_punch_attempted = ice_agent_->udp_punch_attempted();
     stats.udp_punch_upgraded = ice_agent_->udp_punch_upgraded();
+    stats.tcp_punch_enabled = ice_agent_->tcp_punch_enabled();
+    stats.tcp_punch_ready = ice_agent_->tcp_punch_ready();
+    stats.tcp_punch_connected = ice_agent_->tcp_punch_connected();
   }
   MiniRtcTraversalMode mode;
   {

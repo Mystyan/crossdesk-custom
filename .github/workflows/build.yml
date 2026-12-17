@@ -10,7 +10,7 @@ on:
   push:
     branches:
       - main
-      - feature/tcp-punch
+      - feature/tcp-punch-integration
     tags:
       - "custom-v*"
     paths-ignore:

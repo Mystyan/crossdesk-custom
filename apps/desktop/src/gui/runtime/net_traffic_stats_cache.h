@@ -89,6 +89,12 @@ class NetTrafficStatsCache {
                                std::memory_order_relaxed);
     udp_punch_upgraded_.store(stats.udp_punch_upgraded,
                               std::memory_order_relaxed);
+    tcp_punch_enabled_.store(stats.tcp_punch_enabled,
+                             std::memory_order_relaxed);
+    tcp_punch_ready_.store(stats.tcp_punch_ready,
+                           std::memory_order_relaxed);
+    tcp_punch_connected_.store(stats.tcp_punch_connected,
+                               std::memory_order_relaxed);
     connection_latency_.Update(stats.rtt_ms);
     last_report_ms_.store(
         std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -130,6 +136,11 @@ class NetTrafficStatsCache {
         udp_punch_attempted_.load(std::memory_order_relaxed);
     stats.udp_punch_upgraded =
         udp_punch_upgraded_.load(std::memory_order_relaxed);
+    stats.tcp_punch_enabled =
+        tcp_punch_enabled_.load(std::memory_order_relaxed);
+    stats.tcp_punch_ready = tcp_punch_ready_.load(std::memory_order_relaxed);
+    stats.tcp_punch_connected =
+        tcp_punch_connected_.load(std::memory_order_relaxed);
     return stats;
   }
 
@@ -213,6 +224,9 @@ class NetTrafficStatsCache {
   std::atomic<bool> udp_punch_enabled_{false};
   std::atomic<bool> udp_punch_attempted_{false};
   std::atomic<bool> udp_punch_upgraded_{false};
+  std::atomic<bool> tcp_punch_enabled_{false};
+  std::atomic<bool> tcp_punch_ready_{false};
+  std::atomic<bool> tcp_punch_connected_{false};
   std::atomic<int64_t> last_report_ms_{0};
   ConnectionLatencyStats connection_latency_;
   mutable std::mutex text_mutex_;

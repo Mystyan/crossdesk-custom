@@ -6156,6 +6156,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       connection_mode += " · " + std::to_string(net.ice_setup_ms) + "ms";
     }
     if (net.udp_punch_upgraded) connection_mode += " · punch↑";
+    if (net.tcp_punch_connected) connection_mode += " · TCP✓";
   }
   stream->set_stats_connection_mode(UiText(connection_mode));
   stream->set_stats_local_endpoint(UiText(direct ? net.local_endpoint : ""));

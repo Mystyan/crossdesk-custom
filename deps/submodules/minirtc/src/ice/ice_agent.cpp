@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <cassert>
 #include <charconv>
+#include <chrono>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -265,6 +267,23 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
       nat_behavior_probe_->Start();
     }
   }
+  if (tcp_probe_thread_.joinable()) tcp_probe_thread_.join();
+  if (tcp_punch_thread_.joinable()) tcp_punch_thread_.join();
+  tcp_ready_.store(false);
+  tcp_connected_.store(false);
+  tcp_punch_started_.store(false);
+  {
+    std::lock_guard<std::mutex> lock(tcp_mutex_);
+    tcp_local_ = {};
+    tcp_mapped_ = {};
+    tcp_remote_ = {};
+    tcp_remote_present_ = false;
+  }
+  const char* tcp_punch_env = std::getenv("MINIRTC_TCP_PUNCH");
+  tcp_punch_enabled_ =
+      !direct_policy_.enabled() && tcp_punch_env &&
+      std::string(tcp_punch_env) != "0";
+  if (tcp_punch_enabled_) StartTcpPunchProbe();
   ++punch_epoch_;  // Invalidates all observation/handle work from an earlier
                    // Create.
   {
@@ -654,6 +673,9 @@ int IceAgent::DestroyIceAgent() {
   if (destroyed_.exchange(true)) {
     return 0;
   }
+  tcp_cv_.notify_all();
+  if (tcp_probe_thread_.joinable()) tcp_probe_thread_.join();
+  if (tcp_punch_thread_.joinable()) tcp_punch_thread_.join();
 
   NiceAgent* agent = agent_.load();
   GMainContext* context = gcontext_.load();
@@ -768,7 +790,82 @@ std::string IceAgent::GenerateLocalSdp() {
                   kUdpPunchFingerprintAttribute + "sha-256 " +
                   dtls_fingerprint_ + "\r\n";
   }
+  if (tcp_punch_enabled_) {
+    std::unique_lock<std::mutex> lock(tcp_mutex_);
+    tcp_cv_.wait_for(lock, std::chrono::milliseconds(900), [this] {
+      return tcp_ready_.load() || destroyed_.load();
+    });
+    if (tcp_ready_.load()) {
+      local_sdp_ += std::string(kTcpPunchAttribute) + tcp_mapped_.ip + ":" +
+                    std::to_string(tcp_mapped_.port) + "\r\n";
+    }
+  }
   return local_sdp_;
+}
+
+void IceAgent::StartTcpPunchProbe() {
+  NatProbeEndpoint server;
+  bool found = false;
+  for (const auto& entry : ice_config_.servers) {
+    if (!entry.host.empty() && entry.port != 0) {
+      server = {entry.host, entry.port};
+      found = true;
+      break;
+    }
+  }
+  if (!found) return;
+  tcp_probe_thread_ = std::thread([this, server] {
+    std::random_device random;
+    for (int attempt = 0; attempt < 3 && !destroyed_.load(); ++attempt) {
+      const uint16_t port = static_cast<uint16_t>(45000 + random() % 10000);
+      TcpPunchEndpoint mapped;
+      TcpPunchEndpoint local;
+      std::string error;
+      if (!TcpStunProbe({server.host, server.port}, 900, mapped, error, port,
+                        &local)) {
+        LOG_DEBUG("TCP punch probe failed: {}", error);
+        continue;
+      }
+      {
+        std::lock_guard<std::mutex> lock(tcp_mutex_);
+        tcp_local_ = local;
+        tcp_mapped_ = mapped;
+      }
+      tcp_ready_.store(true);
+      tcp_cv_.notify_all();
+      LOG_INFO("TCP punch mapped {}:{} local {}:{}", mapped.ip, mapped.port,
+               local.ip, local.port);
+      MaybeStartTcpPunch();
+      return;
+    }
+    tcp_cv_.notify_all();
+  });
+}
+
+void IceAgent::MaybeStartTcpPunch() {
+  if (!tcp_punch_enabled_ || destroyed_.load()) return;
+  if (tcp_punch_started_.exchange(true)) return;
+  TcpPunchEndpoint local;
+  TcpPunchEndpoint remote;
+  {
+    std::lock_guard<std::mutex> lock(tcp_mutex_);
+    if (!tcp_ready_.load() || !tcp_remote_present_) {
+      tcp_punch_started_.store(false);
+      return;
+    }
+    local = tcp_local_;
+    remote = tcp_remote_;
+  }
+  tcp_punch_thread_ = std::thread([this, local, remote] {
+    TcpPunchResult result;
+    const bool connected = TcpPunchAttempt(local, remote, 3000, result);
+    tcp_connected_.store(connected);
+    LOG_INFO(
+        "TCP punch result connected={} attempts={} error={} local={}:{} "
+        "remote={}:{}",
+        connected, result.attempts, result.error, local.ip, local.port,
+        remote.ip, remote.port);
+  });
 }
 
 bool IceAgent::CanAdvertiseUdpPunch() const {
@@ -929,6 +1026,18 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
       MiniRtcIsRelayOnly(turn_mode_), use_reliable_ice_, local_punch,
       peer_punch, punch_remote_supported_.load(),
       punch_retry_supported_.load(), punch_stable_pair_supported_.load());
+  if (tcp_punch_enabled_) {
+    std::string tcp_ip;
+    uint16_t tcp_port = 0;
+    if (ParseTcpPunchAttribute(remote_sdp, tcp_ip, tcp_port)) {
+      {
+        std::lock_guard<std::mutex> lock(tcp_mutex_);
+        tcp_remote_ = {tcp_ip, tcp_port};
+        tcp_remote_present_ = true;
+      }
+      MaybeStartTcpPunch();
+    }
+  }
   int ret = nice_agent_parse_remote_sdp(agent_, fingerprints->sdp.c_str());
   if (ret >= 0) {
     if (punch_remote_ufrag_.empty()) punch_remote_ufrag_ = remote_ufrag;

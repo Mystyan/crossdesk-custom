@@ -31,6 +31,7 @@
 #include "minirtc.h"
 #include "nat_behavior.h"
 #include "nat_traversal.h"
+#include "tcp_punch.h"
 #include "nice/agent.h"
 #include "punch_config.h"
 #include "punch_protocol.h"
@@ -135,6 +136,13 @@ class IceAgent {
   NatBehavior nat_behavior() const {
     return nat_behavior_probe_ ? nat_behavior_probe_->Result() : NatBehavior{};
   }
+  bool tcp_punch_enabled() const { return tcp_punch_enabled_; }
+  bool tcp_punch_ready() const {
+    return tcp_ready_.load(std::memory_order_relaxed);
+  }
+  bool tcp_punch_connected() const {
+    return tcp_connected_.load(std::memory_order_relaxed);
+  }
 
   bool ExportSrtpKeys(std::vector<uint8_t>& local_key,
                       std::vector<uint8_t>& local_salt,
@@ -199,6 +207,8 @@ class IceAgent {
 
  private:
   void DispatchIceCallback(std::function<void()> callback);
+  void StartTcpPunchProbe();
+  void MaybeStartTcpPunch();
   static void OnIceCheckStatusStatic(NiceAgent*, guint stream_id,
                                      guint component_id, const gchar* status,
                                      gpointer data);
@@ -260,6 +270,18 @@ class IceAgent {
   std::atomic<uint64_t> punch_log_id_{0};
   bool punch_early_control_seen_ = false;
   std::shared_ptr<NatBehaviorProbe> nat_behavior_probe_;
+
+  // Optional TCP punch probe (MINIRTC_TCP_PUNCH=1). It validates reachability
+  // only; media still uses the ICE transport until the TCP stream is wired in.
+  bool tcp_punch_enabled_ = false;
+  std::atomic<bool> tcp_ready_{false};
+  std::atomic<bool> tcp_connected_{false};
+  std::atomic<bool> tcp_punch_started_{false};
+  std::mutex tcp_mutex_;
+  std::condition_variable tcp_cv_;
+  TcpPunchEndpoint tcp_local_, tcp_mapped_, tcp_remote_;
+  bool tcp_remote_present_ = false;
+  std::thread tcp_probe_thread_, tcp_punch_thread_;
   // Only the owning Nice/DTLS context can export. No keys before fingerprint
   // verification; output is cleared even on failure.
   bool ExportPunchKeys(punch::Keys& keys, punch::Id& generation) const;

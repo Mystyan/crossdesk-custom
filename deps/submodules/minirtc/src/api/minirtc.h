@@ -465,6 +465,11 @@ typedef struct MiniRtcNetTrafficStats {
   bool udp_punch_enabled = false;
   bool udp_punch_attempted = false;
   bool udp_punch_upgraded = false;
+  /// Optional TCP punch probe (MINIRTC_TCP_PUNCH=1): enabled, learned a
+  /// mapped endpoint, and completed the TCP handshake with the peer.
+  bool tcp_punch_enabled = false;
+  bool tcp_punch_ready = false;
+  bool tcp_punch_connected = false;
 } MiniRtcNetTrafficStats;
 
 // -----------------------------------------------------------------------------

@@ -311,9 +311,11 @@ bool TcpPunchAttempt(const TcpPunchEndpoint& local,
 }
 
 bool TcpStunProbe(const TcpPunchEndpoint& server, int timeout_ms,
-                  TcpPunchEndpoint& mapped, std::string& error) {
+                  TcpPunchEndpoint& mapped, std::string& error,
+                  uint16_t local_port, TcpPunchEndpoint* local) {
   mapped = {};
   error.clear();
+  if (local) *local = {};
   if (!EnsureSockets() || server.port == 0) {
     error = "invalid endpoint";
     return false;
@@ -329,10 +331,29 @@ bool TcpStunProbe(const TcpPunchEndpoint& server, int timeout_ms,
     error = "socket failed";
     return false;
   }
+  if (local_port != 0) {
+    const TcpPunchEndpoint bind_endpoint{"0.0.0.0", local_port};
+    if (!BindLocal(socket, bind_endpoint)) {
+      error = "bind failed";
+      CloseSocket(socket);
+      return false;
+    }
+  }
   if (!ConnectWithTimeout(socket, destination, timeout_ms)) {
     error = "connect failed";
     CloseSocket(socket);
     return false;
+  }
+  if (local) {
+    sockaddr_in bound{};
+    SocketLength length = sizeof(bound);
+    if (getsockname(socket, reinterpret_cast<sockaddr*>(&bound), &length) == 0) {
+      char text[INET_ADDRSTRLEN] = {};
+      if (inet_ntop(AF_INET, &bound.sin_addr, text, sizeof(text))) {
+        local->ip = text;
+        local->port = ntohs(bound.sin_port);
+      }
+    }
   }
   uint8_t transaction[12];
   if (RAND_bytes(transaction, sizeof(transaction)) != 1) {
