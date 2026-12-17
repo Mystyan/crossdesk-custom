@@ -1,4 +1,5 @@
--- 1.8.22-7: add fastp2p symmetric NAT port prediction and birthday grid.
+-- 1.8.22-7: add fastp2p symmetric NAT port prediction and birthday grid,
+-- plus the latest server-side signaling capacity fixes.
 -- 1.8.22-6: expose NAT mapping, ICE setup time and UDP punch state.
 -- Keep patch numbers monotonic across build dates for in-app updates.
 function setup_options_and_dependencies(enable_dependencies)
