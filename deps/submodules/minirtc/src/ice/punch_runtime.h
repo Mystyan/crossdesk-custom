@@ -13,6 +13,7 @@
 #include "nice/agent.h"
 #include "punch_budget.h"
 #include "punch_coordinator.h"
+#include "punch_scheduler.h"
 
 namespace minirtc {
 // Owned by IceAgent; constructed/used/stopped only on its Nice main context.
@@ -55,7 +56,8 @@ class PunchRuntime {
   bool StartRetry(int64_t now_ms);
   bool Emit(uint64_t, const NiceAddress&, const punch::Bytes&, int64_t,
             bool ack);
-  bool Promote(uint64_t);
+  bool Promote(uint64_t, const NiceAddress* remote = nullptr);
+  bool EnsureRemoteCandidate(const NiceAddress&);
   bool DirectSelected();
   guint QueryBaseInterface();
   bool BaseAlive(bool refresh_interface = false);
@@ -67,6 +69,9 @@ class PunchRuntime {
   bool offer_, pool_ = false, stopped_ = false, draining_ = false;
   const bool retry_enabled_;
   bool stable_pair_ = false;
+  // Symmetric NAT to symmetric NAT: both sides open a socket pool and sweep
+  // the peer's predicted allocation ports (fastp2p birthday grid).
+  bool symmetric_ = false;
   uint32_t attempt_ = 0;
   uint64_t epoch_;
   const uint64_t log_id_;
@@ -78,8 +83,11 @@ class PunchRuntime {
   punch::Keys keys_;
   punch::Id generation_, round_{};
   PunchMappingSnapshot snapshot_;
-  int64_t original_deadline_;
-  int64_t remote_snapshot_deadline_ = 0;
+  PunchMappingSnapshot remote_snapshot_;
+  int64_t original_deadline_ = 0;
+  int64_t remote_snapshot_deadline_ = 0, remote_hello_ms_ = 0;
+  PunchPortPattern remote_pattern_;
+  size_t symmetric_sockets_ = 0;
   guint base_interface_ = 0;
   PunchDeadlines deadlines_;
   NiceAddress base_{}, anchor_{};

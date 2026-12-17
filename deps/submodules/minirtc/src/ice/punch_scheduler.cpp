@@ -3,6 +3,8 @@
 #include <openssl/rand.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <tuple>
 
 #include "nat_traversal.h"
@@ -85,6 +87,235 @@ std::optional<PunchMappingSnapshot> SelectPunchMapping(
   }
   return chosen;
 }
+PunchPortPattern AnalyzePunchPortPattern(const PunchMappingSnapshot& s,
+                                         int64_t now_ms, uint32_t max_age_ms) {
+  PunchPortPattern p;
+  struct Sample {
+    uint32_t sequence;
+    uint16_t port;
+    int64_t received_ms;
+    std::string server_ip;
+    uint16_t server_port;
+  };
+  std::vector<Sample> samples;
+  std::set<std::pair<std::string, uint16_t>> destinations;
+  if (!s.socket || !s.generation) return p;
+  for (const auto& sample : s.samples) {
+    if (sample.socket != s.socket || sample.generation != s.generation ||
+        !sample.server_port || !sample.mapped_port ||
+        !IsPublicIpv4ForPrediction(sample.server_ip) ||
+        !IsPublicIpv4ForPrediction(sample.mapped_ip))
+      continue;
+    if (sample.received_ms > now_ms ||
+        now_ms - sample.received_ms > int64_t(max_age_ms))
+      continue;
+    if (!destinations.emplace(sample.server_ip, sample.server_port).second)
+      continue;
+    samples.push_back({sample.sequence, sample.mapped_port,
+                       sample.received_ms, sample.server_ip, sample.server_port});
+  }
+  if (samples.empty()) return p;
+  std::sort(samples.begin(), samples.end(),
+            [](const Sample& a, const Sample& b) {
+              return a.sequence != b.sequence ? a.sequence < b.sequence
+                                              : a.received_ms < b.received_ms;
+            });
+  p.samples = static_cast<int>(samples.size());
+  p.base_port = samples.back().port;
+  p.low_port = p.high_port = samples.front().port;
+  p.newest_sample_ms = samples.front().received_ms;
+  p.oldest_sample_ms = samples.front().received_ms;
+  for (const auto& sample : samples) {
+    p.low_port = std::min(p.low_port, sample.port);
+    p.high_port = std::max(p.high_port, sample.port);
+    p.newest_sample_ms = std::max(p.newest_sample_ms, sample.received_ms);
+    p.oldest_sample_ms = std::min(p.oldest_sample_ms, sample.received_ms);
+  }
+  const auto clamp_band = [&](int margin) {
+    p.band_low = static_cast<uint16_t>(
+        std::max(1024, int(p.low_port) - margin));
+    p.band_high = static_cast<uint16_t>(
+        std::min(65535, int(p.high_port) + margin));
+  };
+  if (samples.size() < 2) {
+    p.kind = "single";
+    clamp_band(128);
+    return p;
+  }
+  bool stable = true;
+  for (const auto& sample : samples)
+    stable &= sample.port == samples.front().port;
+  if (stable) {
+    p.kind = "stable";
+    p.band_low = p.band_high = p.base_port;
+    return p;
+  }
+  std::vector<int> deltas;
+  bool same_direction = true;
+  int direction = 0;
+  for (size_t i = 1; i < samples.size(); ++i) {
+    const int delta = int(samples[i].port) - int(samples[i - 1].port);
+    deltas.push_back(delta);
+    if (delta != 0) {
+      const int sign = delta > 0 ? 1 : -1;
+      if (!direction)
+        direction = sign;
+      else if (sign != direction)
+        same_direction = false;
+    }
+  }
+  if (same_direction && direction != 0) {
+    bool equal = true;
+    const int first = deltas.front();
+    for (int delta : deltas)
+      equal &= delta == first;
+    if (equal && std::abs(first) <= 64) {
+      p.kind = "linear";
+      p.step = first;
+      p.direction = direction;
+    } else {
+      std::vector<int> sorted = deltas;
+      std::sort(sorted.begin(), sorted.end());
+      const int median = sorted[sorted.size() / 2];
+      if (std::abs(median) <= 256) {
+        p.kind = "drift";
+        p.step = median != 0 ? median : direction;
+        p.direction = direction;
+        int max_error = 0;
+        for (int delta : deltas)
+          max_error = std::max(max_error, std::abs(delta - p.step));
+        p.error_margin = std::min(128, std::max(8, max_error * 2 + 4));
+        const int64_t span_ms = p.newest_sample_ms - p.oldest_sample_ms;
+        if (span_ms >= 50) {
+          const double port_delta =
+              double(int(samples.back().port) - int(samples.front().port));
+          p.rate_per_sec = port_delta * 1000.0 / double(span_ms);
+          if (p.rate_per_sec > 4096.0) p.rate_per_sec = 4096.0;
+          if (p.rate_per_sec < -4096.0) p.rate_per_sec = -4096.0;
+        }
+      }
+    }
+  }
+  if (p.kind == "unknown") p.kind = "irregular";
+  // Compact observed spans indicate a port-block allocation (PBA) region.
+  if (p.high_port > p.low_port && p.high_port - p.low_port <= 1024) {
+    clamp_band(std::max(64, p.error_margin));
+  } else {
+    p.band_low = p.band_high = 0;
+  }
+  return p;
+}
+
+std::vector<uint16_t> PredictPunchPorts(const PunchPortPattern& pattern,
+                                        int64_t now_ms, size_t max_ports,
+                                        const std::set<uint16_t>& exclude) {
+  std::vector<uint16_t> out;
+  if (!max_ports || !pattern.base_port) return out;
+  std::set<uint16_t> seen(exclude.begin(), exclude.end());
+  const auto full = [&] { return out.size() >= max_ports; };
+  const auto add = [&](int port) {
+    if (port < 1024 || port > 65535 || full()) return;
+    const auto value = static_cast<uint16_t>(port);
+    if (seen.insert(value).second) out.push_back(value);
+  };
+  int64_t elapsed = now_ms > pattern.newest_sample_ms
+                        ? now_ms - pattern.newest_sample_ms
+                        : 0;
+  elapsed = std::min<int64_t>(elapsed, 15000);
+  int shift = 0;
+  if (pattern.rate_per_sec != 0.0 && elapsed > 0) {
+    double predicted = pattern.rate_per_sec * (double(elapsed) / 1000.0);
+    predicted = std::max(-2048.0, std::min(2048.0, predicted));
+    shift = static_cast<int>(std::llround(predicted));
+  }
+  const int base = int(pattern.base_port) + shift;
+  int step = pattern.step != 0 ? pattern.step : pattern.direction;
+  int direction = pattern.direction;
+  if (pattern.kind == "linear" || pattern.kind == "drift") {
+    if (step == 0) step = direction != 0 ? direction : 1;
+    if (step > 0)
+      direction = 1;
+    else if (step < 0)
+      direction = -1;
+    add(base);
+    // Continue the observed allocation staircase first.
+    const size_t directional_limit =
+        std::min(max_ports, size_t(pattern.kind == "linear" ? 256 : 160));
+    for (size_t k = 1; !full() && out.size() < directional_limit; ++k)
+      add(base + step * static_cast<int>(k));
+    // Drift uncertainty band around the latest observation.
+    const int margin =
+        std::max(pattern.error_margin, pattern.kind == "drift" ? 32 : 16);
+    for (int offset = 1; !full() && offset <= margin; ++offset) {
+      add(base + offset);
+      add(base - offset);
+    }
+  } else {
+    // Stable, single-sample and irregular patterns still allocate near the
+    // observed block; expand symmetrically around the base port.
+    const int window = pattern.kind == "stable" ? 8 : 128;
+    for (int offset = 1; !full() && offset <= window; ++offset) {
+      const int first = direction < 0 ? base - offset : base + offset;
+      const int second = direction < 0 ? base + offset : base - offset;
+      add(first);
+      add(second);
+    }
+  }
+  if (pattern.band_low && pattern.band_high) {
+    const int low = std::max(1024, int(pattern.band_low) + shift);
+    const int high = std::min(65535, int(pattern.band_high) + shift);
+    for (int port = low; !full() && port <= high; ++port) add(port);
+  }
+  return out;
+}
+
+PunchMappingSnapshot PunchSnapshotFromHello(const punch::Json& hello,
+                                            int64_t now_ms) {
+  PunchMappingSnapshot snapshot;
+  if (!hello.is_object() || !hello.contains("base") ||
+      !hello.contains("samples") || !hello["base"].is_object() ||
+      !hello["samples"].is_array())
+    return snapshot;
+  const auto& base = hello["base"];
+  if (!base.contains("socket") || !base.contains("ip") || !base.contains("port") ||
+      !base.contains("foundation") || !base.contains("component"))
+    return {};
+  snapshot.socket = base["socket"].get<uint64_t>();
+  snapshot.generation = 1;
+  snapshot.local_ip = base["ip"];
+  snapshot.local_port = base["port"];
+  snapshot.foundation = base["foundation"];
+  snapshot.component = base["component"];
+  for (const auto& sample : hello["samples"]) {
+    if (!sample.is_object() || !sample.contains("server") ||
+        !sample.contains("server_port") || !sample.contains("ip") ||
+        !sample.contains("port") || !sample.contains("age_ms") ||
+        !sample.contains("sequence"))
+      return {};
+    const int64_t age = sample["age_ms"].get<int64_t>();
+    snapshot.samples.push_back(
+        {snapshot.socket, 1, sample["server"], sample["ip"],
+         sample["server_port"], sample["port"], now_ms - age,
+         sample["sequence"]});
+  }
+  return snapshot;
+}
+
+std::vector<uint16_t> BuildPunchProbePorts(
+    const PunchPortPattern& pattern, int64_t now_ms, size_t count,
+    size_t prediction_limit, const std::set<uint16_t>& exclude,
+    const PunchRandom& random, bool reverse) {
+  if (!count) return {};
+  auto predicted = PredictPunchPorts(
+      pattern, now_ms, std::min(count, prediction_limit), exclude);
+  if (reverse) std::reverse(predicted.begin(), predicted.end());
+  std::set<uint16_t> used = exclude;
+  used.insert(predicted.begin(), predicted.end());
+  auto sampled = SamplePunchPorts(count - predicted.size(), used, random);
+  predicted.insert(predicted.end(), sampled.begin(), sampled.end());
+  return predicted;
+}
+
 PunchConfig AdaptivePunchConfig(const PunchConfig& base, PunchMapping mapping) {
   PunchConfig adaptive = base;
   if (mapping == PunchMapping::StableObserved) {
@@ -165,17 +396,8 @@ std::optional<Json> PunchHello(const PunchMappingSnapshot& s,
 }
 namespace {
 PunchMapping ClassifyHello(const Json& h) {
-  PunchMappingSnapshot s;
-  s.socket = h["base"]["socket"].get<uint64_t>();
-  s.generation = 1;
-  s.local_ip = h["base"]["ip"];
-  s.local_port = h["base"]["port"];
-  s.foundation = h["base"]["foundation"];
-  for (const auto& v : h["samples"])
-    s.samples.push_back({s.socket, 1, v["server"], v["ip"], v["server_port"],
-                         v["port"], 15000 - v["age_ms"].get<int64_t>(),
-                         v["sequence"]});
-  return ClassifyPunchMapping(s, 1, 15000);
+  const auto snapshot = PunchSnapshotFromHello(h, 15000);
+  return ClassifyPunchMapping(snapshot, 1, 15000);
 }
 }  // namespace
 std::optional<Json> MakePunchPlan(const Json& offer, const Json& answer,
@@ -196,6 +418,12 @@ std::optional<Json> MakePunchPlan(const Json& offer, const Json& answer,
   else if (b == PunchMapping::StableObserved &&
            a == PunchMapping::DependentObserved)
     anchor_offer = false;
+  else if (a == PunchMapping::DependentObserved &&
+           b == PunchMapping::DependentObserved)
+    // Both peers allocate destination-dependent ports. Both sides open a
+    // socket pool and sweep the peer's predicted allocation band (birthday
+    // grid), mirroring fastp2p's symmetric-NAT punch fallback.
+    anchor_offer = true;
   else
     return {};
   auto budget = offer["budget"];

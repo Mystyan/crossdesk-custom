@@ -92,10 +92,12 @@ void TestClassificationAndSelection() {
   auto dependent = MakeSnapshot(3, "10.0.0.20", 64245, "f3", "203.0.113.20",
                                 {{"192.0.2.1", 64245}, {"192.0.2.2", 11740}}, now);
 
-  assert(ClassifyPunchMapping(single, 1, now) == PunchMapping::Unknown);
+  // A preserved port on a single destination still acts as a stable anchor;
+  // a rewritten port keeps the dependent role so the peer can anchor.
+  assert(ClassifyPunchMapping(single, 1, now) == PunchMapping::StableObserved);
   assert(ClassifyPunchMapping(stable, 1, now) == PunchMapping::StableObserved);
   assert(ClassifyPunchMapping(dependent, 1, now) == PunchMapping::DependentObserved);
-  assert(!SelectPunchMapping({single}, "10.0.0.20", 52697, 1, now));
+  assert(SelectPunchMapping({single}, "10.0.0.20", 52697, 1, now));
 }
 
 void TestPlanMatrix() {
@@ -133,8 +135,93 @@ void TestPlanMatrix() {
   assert(plan_ds && (*plan_ds)["anchor"] == "answer");
   assert(plan_sd == MakePunchPlan(*stable_a, *dep_b));
   assert(plan_ds == MakePunchPlan(*dep_a, *stable_b));
-  assert(!MakePunchPlan(*dep_a, *dep_b, true));
-  assert(!PunchHello(answer_single, cfg, 1, now, 25000, true));
+  // Symmetric-to-symmetric peers agree on a deterministic anchor and run the
+  // two-sided birthday grid instead of giving up on UDP punching.
+  const auto plan_dd = MakePunchPlan(*dep_a, *dep_b, true);
+  assert(plan_dd && (*plan_dd)["anchor"] == "offer");
+  assert(plan_dd == MakePunchPlan(*dep_a, *dep_b));
+  assert(!plan_dd->contains("max_attempts"));
+  assert(PunchHello(answer_single, cfg, 1, now, 25000, true));
+}
+
+void TestPortPatternPrediction() {
+  const int64_t now = 10000;
+  auto linear = MakeSnapshot(7, "192.168.1.10", 50000, "f7",
+                             "198.51.100.10",
+                             {{"192.0.2.1", 50000},
+                              {"192.0.2.2", 50001},
+                              {"192.0.2.3", 50002}},
+                             now);
+  auto linear_pattern = AnalyzePunchPortPattern(linear, now);
+  assert(linear_pattern.kind == "linear");
+  assert(linear_pattern.step == 1);
+  assert(linear_pattern.direction == 1);
+  assert(linear_pattern.base_port == 50002);
+  const auto predicted =
+      PredictPunchPorts(linear_pattern, now, 8, {50002});
+  assert(predicted.size() == 8);
+  assert(predicted[0] == 50003 && predicted[1] == 50004);
+
+  auto stable = MakeSnapshot(8, "192.168.1.10", 50000, "f8",
+                             "198.51.100.10",
+                             {{"192.0.2.1", 50000}, {"192.0.2.2", 50000}},
+                             now);
+  assert(AnalyzePunchPortPattern(stable, now).kind == "stable");
+
+  auto drift = MakeSnapshot(9, "192.168.1.10", 40000, "f9",
+                            "198.51.100.10",
+                            {{"192.0.2.1", 40000},
+                             {"192.0.2.2", 40004},
+                             {"192.0.2.3", 40007}},
+                            now);
+  auto drift_pattern = AnalyzePunchPortPattern(drift, now);
+  assert(drift_pattern.kind == "drift");
+  assert(drift_pattern.direction == 1);
+  assert(drift_pattern.error_margin >= 8);
+  // Time passes between sampling and punching; drift compensation advances
+  // the predicted base instead of probing a stale port.
+  drift_pattern.rate_per_sec = 2.0;
+  const auto shifted = PredictPunchPorts(drift_pattern, now + 5000, 4, {});
+  assert(!shifted.empty());
+  assert(shifted.front() >= 40007 + 10);
+
+  // Compact PBA-like observations produce a focused band even when the
+  // observed deltas are irregular.
+  auto irregular = MakeSnapshot(10, "192.168.1.10", 30000, "f10",
+                                "198.51.100.10",
+                                {{"192.0.2.1", 30000},
+                                 {"192.0.2.2", 30050},
+                                 {"192.0.2.3", 30020}},
+                                now);
+  auto irregular_pattern = AnalyzePunchPortPattern(irregular, now);
+  assert(irregular_pattern.kind == "irregular");
+  assert(irregular_pattern.band_low > 0 && irregular_pattern.band_high > 0);
+  const auto band = PredictPunchPorts(irregular_pattern, now, 200, {});
+  assert(band.size() == 200);
+  bool has_band_port = false;
+  for (uint16_t port : band)
+    if (port == irregular_pattern.band_low) has_band_port = true;
+  assert(has_band_port);
+
+  // Predictions stay ahead of the uniform birthday sample and respect exclude.
+  uint32_t counter = 1;
+  auto ports = BuildPunchProbePorts(linear_pattern, now, 64, 8,
+                                    {50002}, [&](uint32_t& value) {
+                                      value = counter++ * 2654435761u;
+                                      return true;
+                                    });
+  assert(ports.size() == 64);
+  assert(ports[0] == 50003);
+  std::set<uint16_t> unique(ports.begin(), ports.end());
+  assert(unique.size() == ports.size());
+  assert(!unique.count(50002));
+
+  const auto cfg = MakeConfig();
+  auto hello = PunchHello(linear, cfg, 1, now, 25000, false);
+  assert(hello);
+  const auto parsed = PunchSnapshotFromHello(*hello, now);
+  assert(parsed.samples.size() == linear.samples.size());
+  assert(AnalyzePunchPortPattern(parsed, now).base_port == 50002);
 }
 
 void TestNegotiationHandshakeStableStable() {
@@ -209,6 +296,90 @@ void TestNegotiationHandshakeStableStable() {
 
   assert(offer_started && answer_started);
   assert(offer_anchor == "offer" && answer_anchor == "offer");
+}
+
+void TestNegotiationHandshakeSymmetricSymmetric() {
+  const int64_t now = 10000;
+  const int64_t deadline = now + 25000;
+  const auto cfg = MakeConfig();
+  auto offer_snap = MakeSnapshot(1, "192.168.1.10", 50000, "f1", "198.51.100.10",
+                                 {{"192.0.2.1", 50000},
+                                  {"192.0.2.2", 50001},
+                                  {"192.0.2.3", 50002}},
+                                 now);
+  auto answer_snap = MakeSnapshot(2, "10.0.0.20", 40000, "f2", "203.0.113.20",
+                                  {{"192.0.2.1", 40000},
+                                   {"192.0.2.2", 40004},
+                                   {"192.0.2.3", 40007}},
+                                  now);
+  auto offer_hello = PunchHello(offer_snap, cfg, 1, now, 25000, true);
+  auto answer_hello = PunchHello(answer_snap, cfg, 1, now, 25000, true);
+  assert(offer_hello && answer_hello);
+
+  Keys keys{};
+  for (size_t i = 0; i < 32; ++i) {
+    keys.offer_control[i] = static_cast<uint8_t>(i + 1);
+    keys.answer_control[i] = static_cast<uint8_t>(i + 33);
+    keys.offer_probe[i] = static_cast<uint8_t>(i + 65);
+    keys.answer_probe[i] = static_cast<uint8_t>(i + 97);
+  }
+  const Id gen = GenerationId(GenerationContext("ufragA", "ufragB"));
+
+  std::queue<Bytes> to_answer, to_offer;
+  bool offer_started = false, answer_started = false;
+  std::string offer_anchor, answer_anchor;
+  uint32_t offer_attempts = 0, answer_attempts = 0;
+
+  PunchNegotiation::Hooks offer_hooks;
+  offer_hooks.send = [&](const Bytes& b) { to_answer.push(b); };
+  offer_hooks.plan = [](const Json& l, const Json& r) { return MakePunchPlan(l, r, true); };
+  offer_hooks.prepare = [&](const Json& p) {
+    offer_anchor = p["anchor"].get<std::string>();
+    offer_attempts = p.value("max_attempts", 0u);
+    return true;
+  };
+  offer_hooks.start = [&](const Id&, const Json&, int64_t) { offer_started = true; };
+  offer_hooks.random_round = [](Id& r) {
+    r.fill(0x11);
+    return true;
+  };
+
+  PunchNegotiation::Hooks answer_hooks;
+  answer_hooks.send = [&](const Bytes& b) { to_offer.push(b); };
+  answer_hooks.plan = [](const Json& l, const Json& r) { return MakePunchPlan(r, l, true); };
+  answer_hooks.prepare = [&](const Json& p) {
+    answer_anchor = p["anchor"].get<std::string>();
+    answer_attempts = p.value("max_attempts", 0u);
+    return true;
+  };
+  answer_hooks.start = [&](const Id&, const Json&, int64_t) { answer_started = true; };
+  answer_hooks.random_round = [](Id& r) {
+    r.fill(0x22);
+    return true;
+  };
+
+  PunchNegotiation offer_neg(true, gen, keys, std::move(offer_hooks));
+  PunchNegotiation answer_neg(false, gen, keys, std::move(answer_hooks));
+  assert(offer_neg.Begin(*offer_hello, now, deadline));
+  assert(answer_neg.Begin(*answer_hello, now, deadline));
+
+  for (int step = 0; step < 16 && (!to_answer.empty() || !to_offer.empty()); ++step) {
+    while (!to_answer.empty()) {
+      auto pkt = std::move(to_answer.front());
+      to_answer.pop();
+      answer_neg.Receive(pkt.data(), pkt.size(), now + step * 10);
+    }
+    while (!to_offer.empty()) {
+      auto pkt = std::move(to_offer.front());
+      to_offer.pop();
+      offer_neg.Receive(pkt.data(), pkt.size(), now + step * 10);
+    }
+  }
+
+  assert(offer_started && answer_started);
+  assert(offer_anchor == "offer" && answer_anchor == "offer");
+  // Dep-dep plans keep the retry allowance (no max_attempts stabilization).
+  assert(offer_attempts == 0 && answer_attempts == 0);
 }
 
 void TestNatBehaviorClassification() {
@@ -317,7 +488,9 @@ int main() {
   TestSdpCapabilities();
   TestClassificationAndSelection();
   TestPlanMatrix();
+  TestPortPatternPrediction();
   TestNegotiationHandshakeStableStable();
+  TestNegotiationHandshakeSymmetricSymmetric();
   TestNatBehaviorClassification();
   TestTcpStunParsing();
   TestTcpPunchLoopback();

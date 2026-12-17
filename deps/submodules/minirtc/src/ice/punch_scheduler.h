@@ -53,6 +53,43 @@ std::optional<punch::Json> MakePunchPlan(const punch::Json& offer,
                                          const punch::Json& answer,
                                          bool allow_stable_pair = false);
 using PunchRandom = std::function<bool(uint32_t&)>;
+// Port allocation model inferred from the bounded STUN mapping samples carried
+// in HELLO. fastp2p uses the same observations to predict symmetric NAT
+// allocation (linear stepping, drift, compact port-block bands) before
+// spending probes on a birthday scan.
+struct PunchPortPattern {
+  // "stable", "linear", "drift", "irregular", "single" or "unknown".
+  std::string kind = "unknown";
+  uint16_t base_port = 0;
+  int step = 0;
+  int direction = 0;
+  double rate_per_sec = 0.0;
+  int error_margin = 0;
+  int64_t newest_sample_ms = 0;
+  int64_t oldest_sample_ms = 0;
+  uint16_t low_port = 0, high_port = 0;
+  uint16_t band_low = 0, band_high = 0;
+  int samples = 0;
+};
+PunchPortPattern AnalyzePunchPortPattern(const PunchMappingSnapshot&,
+                                         int64_t now_ms,
+                                         uint32_t max_age_ms = 15000);
+// Predicted allocation ports ordered from most likely to least likely.
+// `exclude` normally contains signalled candidate ports and already sampled
+// ports; expired samples never contribute.
+std::vector<uint16_t> PredictPunchPorts(const PunchPortPattern&, int64_t now_ms,
+                                        size_t max_ports,
+                                        const std::set<uint16_t>& exclude);
+// Prioritized predicted ports followed by a uniform birthday sample from the
+// remaining range. `prediction_limit` bounds the predictions so random
+// coverage of the full 1024..65535 range is preserved. `reverse` implements
+// the opposite staircase direction used by fastp2p's cross sweep.
+std::vector<uint16_t> BuildPunchProbePorts(
+    const PunchPortPattern&, int64_t now_ms, size_t count,
+    size_t prediction_limit, const std::set<uint16_t>& exclude,
+    const PunchRandom& random, bool reverse = false);
+PunchMappingSnapshot PunchSnapshotFromHello(const punch::Json& hello,
+                                            int64_t now_ms);
 // Uniform sampling without replacement from unexcluded ports in 1024..65535;
 // return the randomly chosen subset in ascending order for probe scheduling.
 std::vector<uint16_t> SamplePunchPorts(size_t count,

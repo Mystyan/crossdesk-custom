@@ -60,12 +60,21 @@ PunchRuntime::PunchRuntime(NiceAgent* a, guint stream, bool offer,
     if (sent != static_cast<int>(b.size())) ++control_tx_errors_;
   };
   hooks.remote_hello = [this](const Json& hello, int64_t now) {
-    LOG_INFO("ICE punch session={:016x} event=peer-hello", log_id_);
     int64_t age = 0;
     for (const auto& sample : hello["samples"])
       age = std::max(age, sample["age_ms"].get<int64_t>());
     remote_snapshot_deadline_ =
         now + local_config_.mapping_sample_max_age_ms - age;
+    remote_hello_ms_ = now;
+    remote_snapshot_ = PunchSnapshotFromHello(hello, now);
+    remote_pattern_ = AnalyzePunchPortPattern(
+        remote_snapshot_, now, local_config_.mapping_sample_max_age_ms);
+    LOG_INFO(
+        "ICE punch session={:016x} event=peer-hello samples={} pattern={} "
+        "step={} direction={} rate={:.2f}",
+        log_id_, remote_pattern_.samples, remote_pattern_.kind,
+        remote_pattern_.step, remote_pattern_.direction,
+        remote_pattern_.rate_per_sec);
   };
   hooks.plan = [this, allow_stable_pair](const Json& local, const Json& remote) {
     return MakePunchPlan(offer_ ? local : remote, offer_ ? remote : local,
@@ -133,10 +142,11 @@ bool PunchRuntime::BaseAlive(bool refresh_interface) {
 }
 bool PunchRuntime::Prepare(const Json& p) {
   const auto now = g_get_monotonic_time() / 1000;
-  const bool observation_valid =
-      ClassifyPunchMapping(snapshot_, epoch_, now,
-                           local_config_.mapping_sample_max_age_ms) !=
-      PunchMapping::Unknown;
+  const auto local_mapping = ClassifyPunchMapping(
+      snapshot_, epoch_, now, local_config_.mapping_sample_max_age_ms);
+  const bool observation_valid = local_mapping != PunchMapping::Unknown;
+  const auto remote_mapping = ClassifyPunchMapping(
+      remote_snapshot_, 1, now, local_config_.mapping_sample_max_age_ms);
   const auto reject = [this](const char* reason) {
     LOG_INFO("ICE punch session={:016x} event=prepare-failed reason={}",
              log_id_, reason);
@@ -152,9 +162,24 @@ bool PunchRuntime::Prepare(const Json& p) {
   pool_ = (p["anchor"] == "offer") != offer_;
   anchor_ = Address(p["anchor_endpoint"]["ip"], p["anchor_endpoint"]["port"]);
   peer_ip_ = pool_ ? Ip(anchor_) : p["peer_ip"].get<std::string>();
+  symmetric_ = local_mapping == PunchMapping::DependentObserved &&
+               remote_mapping == PunchMapping::DependentObserved &&
+               !remote_snapshot_.samples.empty();
+  if (symmetric_) {
+    const PunchMappingSample* latest = nullptr;
+    for (const auto& sample : remote_snapshot_.samples)
+      if (!latest || sample.sequence >= latest->sequence) latest = &sample;
+    if (!latest || latest->mapped_ip.empty() || !latest->mapped_port)
+      return reject("peer-mapping-missing");
+    peer_ip_ = latest->mapped_ip;
+    anchor_ = Address(peer_ip_, latest->mapped_port);
+    pool_ = true;  // Both sides allocate extra sockets and sweep predictions.
+    remote_pattern_ = AnalyzePunchPortPattern(
+        remote_snapshot_, now, local_config_.mapping_sample_max_age_ms);
+  }
   // HELLO metadata cannot authorize a third party: require the agreed peer IP
   // and anchor endpoint to exist in the current generation's ICE candidates.
-  bool known_ip = false, known_anchor = !pool_;
+  bool known_ip = false, known_anchor = !pool_ || symmetric_;
   GSList* remote = nice_agent_get_remote_candidates(agent_, stream_, 1);
   for (auto* i = remote; i; i = i->next) {
     const auto* c = static_cast<NiceCandidate*>(i->data);
@@ -190,23 +215,58 @@ bool PunchRuntime::Prepare(const Json& p) {
     return reject("budget-or-window");
   lease_ = std::make_unique<PunchRoundLease>(PunchProcessBudget::Shared());
   if (!lease_->id()) return reject("process-budget");
-  if (!pool_) {
+  const uint32_t probe_limit =
+      PunchProbeBudget::ProbeLimit(agreed_, kAckReserve);
+  if (symmetric_) {
+    // fastp2p's 2D birthday grid: every local socket probes a bounded sample
+    // of the peer's predicted allocation ports. Keep the grid product within
+    // the negotiated probe allowance.
+    symmetric_sockets_ = std::min<size_t>(agreed_.sockets(), 32);
+    if (!symmetric_sockets_) return reject("socket-budget");
+    size_t per_socket = std::min<size_t>(probe_limit / symmetric_sockets_, 64);
+    if (!per_socket) return reject("port-sampling");
+    auto predicted = PredictPunchPorts(remote_pattern_, now, per_socket,
+                                       excluded_ports_);
+    if (predicted.size() < per_socket) {
+      std::set<uint16_t> used = excluded_ports_;
+      used.insert(predicted.begin(), predicted.end());
+      const auto sampled = SamplePunchPorts(
+          per_socket - predicted.size(), used, SecurePunchRandom);
+      predicted.insert(predicted.end(), sampled.begin(), sampled.end());
+    }
+    if (predicted.empty()) return reject("port-sampling");
+    // Opposite staircase direction per role mirrors fastp2p's cross sweep.
+    if (!offer_) std::reverse(predicted.begin(), predicted.end());
+    ports_ = std::move(predicted);
+    excluded_ports_.insert(ports_.begin(), ports_.end());
+    prepare_socket_count_ = symmetric_sockets_;
+  } else if (!pool_) {
     // Sample only what the PROBE allowance can send, before sorting. Cutting
     // a sorted larger sample would systematically omit high-numbered ports.
-    const auto count =
-        std::min(agreed_.target_port_count,
-                 PunchProbeBudget::ProbeLimit(agreed_, kAckReserve));
-    ports_ = SamplePunchPorts(count, excluded_ports_, SecurePunchRandom);
+    const auto count = std::min(agreed_.target_port_count, probe_limit);
+    const size_t prediction_limit =
+        std::min<size_t>({size_t(count), size_t(256),
+                          std::max<size_t>(1, size_t(count) / 2)});
+    if (remote_pattern_.samples == 0)
+      remote_pattern_ = AnalyzePunchPortPattern(
+          remote_snapshot_, now, local_config_.mapping_sample_max_age_ms);
+    ports_ = BuildPunchProbePorts(remote_pattern_, now, count,
+                                  prediction_limit, excluded_ports_,
+                                  SecurePunchRandom, !offer_);
     if (ports_.size() != count) return reject("port-sampling");
     excluded_ports_.insert(ports_.begin(), ports_.end());
+    prepare_socket_count_ = 1;
+  } else {
+    prepare_socket_count_ = agreed_.sockets();
   }
-  prepare_socket_count_ = pool_ ? agreed_.sockets() : 1;
   LOG_DEBUG(
       "ICE punch session={:016x} event=prepare role={} anchor={}:{} "
-      "socket_target={} sampled_ports={} stable_pair={}",
-      log_id_, pool_ ? "pool" : "anchor", Ip(anchor_),
-      nice_address_get_port(&anchor_), prepare_socket_count_, ports_.size(),
-      stable_pair_);
+      "socket_target={} sampled_ports={} stable_pair={} symmetric={} "
+      "peer_pattern={} peer_step={}",
+      log_id_, symmetric_ ? "symmetric" : (pool_ ? "pool" : "anchor"),
+      Ip(anchor_), nice_address_get_port(&anchor_), prepare_socket_count_,
+      ports_.size(), stable_pair_, symmetric_, remote_pattern_.kind,
+      remote_pattern_.step);
   return true;
 }
 PunchNegotiation::Preparation PunchRuntime::PrepareBatch() {
@@ -285,9 +345,14 @@ void PunchRuntime::Start(const Id& round, int64_t now) {
   attempt_ = 1;
   budget_ = std::make_unique<PunchProbeBudget>(
       agreed_, now, retry_enabled_ && !stable_pair_, kAckReserve);
-  schedule_ = std::make_unique<PunchRoundRobin>(
-      pool_ ? endpoints_.size() : ports_.size(),
-      pool_ ? agreed_.pool_probe_rounds : 1, now);
+  if (symmetric_) {
+    schedule_ = std::make_unique<PunchRoundRobin>(
+        endpoints_.size() * ports_.size(), 1, now);
+  } else {
+    schedule_ = std::make_unique<PunchRoundRobin>(
+        pool_ ? endpoints_.size() : ports_.size(),
+        pool_ ? agreed_.pool_probe_rounds : 1, now);
+  }
 }
 void PunchRuntime::Drain() {
   if (draining_ || stopped_) return;
@@ -312,14 +377,39 @@ bool PunchRuntime::StartRetry(int64_t now) {
       MakePunchDeadlines(now, original_deadline_, agreed_.round_duration_ms,
                          agreed_.ice_finish_reserve_ms);
   if (!deadlines.probe) return false;
-  if (!pool_) {
-    const auto count =
-        std::min(agreed_.target_port_count, budget_->probe_limit());
-    auto ports = SamplePunchPorts(count, excluded_ports_, SecurePunchRandom);
-    if (ports.size() != count) {
-      return false;
+  if (symmetric_ || !pool_) {
+    // Retry with freshly shifted predictions because NAT port allocation may
+    // have drifted since the first round. Previously probed ports stay in
+    // excluded_ports_ so the second sweep explores new candidates.
+    auto refreshed = AnalyzePunchPortPattern(
+        remote_snapshot_, now, local_config_.mapping_sample_max_age_ms);
+    if (refreshed.samples > 0) remote_pattern_ = std::move(refreshed);
+    if (symmetric_) {
+      const size_t per_socket = ports_.size();
+      auto predicted =
+          PredictPunchPorts(remote_pattern_, now, per_socket, excluded_ports_);
+      if (predicted.size() < per_socket) {
+        std::set<uint16_t> used = excluded_ports_;
+        used.insert(predicted.begin(), predicted.end());
+        const auto sampled = SamplePunchPorts(
+            per_socket - predicted.size(), used, SecurePunchRandom);
+        predicted.insert(predicted.end(), sampled.begin(), sampled.end());
+      }
+      if (predicted.empty()) return false;
+      if (!offer_) std::reverse(predicted.begin(), predicted.end());
+      ports_ = std::move(predicted);
+    } else {
+      const auto count =
+          std::min(agreed_.target_port_count, budget_->probe_limit());
+      const size_t prediction_limit =
+          std::min<size_t>({size_t(count), size_t(256),
+                            std::max<size_t>(1, size_t(count) / 2)});
+      auto ports = BuildPunchProbePorts(remote_pattern_, now, count,
+                                        prediction_limit, excluded_ports_,
+                                        SecurePunchRandom, !offer_);
+      if (ports.size() != count) return false;
+      ports_ = std::move(ports);
     }
-    ports_ = std::move(ports);
     excluded_ports_.insert(ports_.begin(), ports_.end());
   }
   if (!budget_->NextAttempt()) return false;
@@ -333,9 +423,14 @@ bool PunchRuntime::StartRetry(int64_t now) {
   draining_ = false;
   // Sequence numbers, replay windows, pending replies and promotion limits
   // span both attempts. A late first-attempt reply can still establish ICE.
-  schedule_ = std::make_unique<PunchRoundRobin>(
-      pool_ ? endpoints_.size() : ports_.size(),
-      pool_ ? agreed_.pool_probe_rounds : 1, now);
+  if (symmetric_) {
+    schedule_ = std::make_unique<PunchRoundRobin>(
+        endpoints_.size() * ports_.size(), 1, now);
+  } else {
+    schedule_ = std::make_unique<PunchRoundRobin>(
+        pool_ ? endpoints_.size() : ports_.size(),
+        pool_ ? agreed_.pool_probe_rounds : 1, now);
+  }
   return true;
 }
 void PunchRuntime::Stop(const std::string& reason, bool notify,
@@ -403,19 +498,36 @@ bool PunchRuntime::Tick(int64_t now) {
     if (!acks_.empty()) {
       auto& ack = acks_.front();
       if (!Emit(ack.handle, ack.to, ack.bytes, now, true)) break;
-      if (pool_) Promote(ack.handle);
+      if (pool_ || symmetric_) Promote(ack.handle, &ack.to);
       acks_.pop_front();
       continue;
     }
     if (draining_) break;
     const auto next = schedule_->Peek(now);
     if (!next) break;
-    auto& endpoint = endpoints_[pool_ ? *next : 0];
+    if (endpoints_.empty()) break;
+    size_t endpoint_index = 0;
+    NiceAddress to;
+    if (symmetric_) {
+      const size_t socket_count = endpoints_.size();
+      if (!ports_.empty()) {
+        endpoint_index = *next % socket_count;
+        const size_t port_index =
+            ((*next / socket_count) + endpoint_index) % ports_.size();
+        to = Address(peer_ip_, ports_[port_index]);
+      }
+    } else if (pool_) {
+      endpoint_index = *next % endpoints_.size();
+      to = anchor_;
+    } else {
+      if (*next >= ports_.size()) break;
+      to = Address(peer_ip_, ports_[*next]);
+    }
+    auto& endpoint = endpoints_[endpoint_index];
     if (endpoint.promoted) {
       schedule_->Commit(now);
       continue;
     }
-    auto to = pool_ ? anchor_ : Address(peer_ip_, ports_[*next]);
     Probe probe;
     probe.socket = endpoint.id;
     if (RAND_bytes(probe.nonce.data(), static_cast<int>(probe.nonce.size())) !=
@@ -456,28 +568,58 @@ bool PunchRuntime::Emit(uint64_t handle, const NiceAddress& to,
   }
   return true;  // Attempt committed even if the kernel rejects the send.
 }
-bool PunchRuntime::Promote(uint64_t id) {
-  if (!pool_ || stopped_) return false;
+bool PunchRuntime::EnsureRemoteCandidate(const NiceAddress& remote) {
+  char ip[NICE_ADDRESS_STRING_LEN] = {};
+  nice_address_to_string(&remote, ip);
+  if (!ip[0]) return false;
+  char candidate_sdp[192] = {};
+  g_snprintf(candidate_sdp, sizeof(candidate_sdp),
+             "a=candidate:punchpeer 1 UDP 2130706431 %s %u typ host", ip,
+             nice_address_get_port(&remote));
+  NiceCandidate* candidate = nice_agent_parse_remote_candidate_sdp(
+      agent_, stream_, candidate_sdp);
+  if (!candidate) return false;
+  GSList* candidates = g_slist_append(nullptr, candidate);
+  const int added =
+      nice_agent_set_remote_candidates(agent_, stream_, 1, candidates);
+  g_slist_free(candidates);
+  nice_candidate_free(candidate);
+  return added > 0;
+}
+bool PunchRuntime::Promote(uint64_t id, const NiceAddress* remote_override) {
+  if (!(pool_ || symmetric_) || stopped_) return false;
   auto it = std::find_if(endpoints_.begin(), endpoints_.end(),
                          [&](const Endpoint& e) { return e.id == id; });
   if (it == endpoints_.end() || it->promoted ||
       promoted_ >= agreed_.promoted_endpoint_limit)
     return false;
-  if (!nice_agent_punch_promote(agent_, stream_, 1, epoch_, id, &anchor_)) {
+  NiceAddress remote =
+      (symmetric_ && remote_override) ? *remote_override : anchor_;
+  bool promoted =
+      nice_agent_punch_promote(agent_, stream_, 1, epoch_, id, &remote);
+  if (!promoted && symmetric_ && remote_override &&
+      EnsureRemoteCandidate(remote)) {
+    // The peer's per-socket mapped port is not in the signalled candidate
+    // list. Authorize the authenticated source address as a remote candidate
+    // so libnice can validate the internal punch pair.
+    promoted = nice_agent_punch_promote(agent_, stream_, 1, epoch_, id, &remote);
+  }
+  if (!promoted) {
     if (++promotion_failures_ == 1)
       LOG_DEBUG(
           "ICE punch session={:016x} event=promotion-failed local_port={} "
-          "anchor={}:{}",
-          log_id_, nice_address_get_port(&it->bound), Ip(anchor_),
-          nice_address_get_port(&anchor_));
+          "remote={}:{} symmetric={}",
+          log_id_, nice_address_get_port(&it->bound), Ip(remote),
+          nice_address_get_port(&remote), symmetric_);
     return false;
   }
   it->promoted = true;
   ++promoted_;
   LOG_INFO(
-      "ICE punch session={:016x} event=promoted local_port={} anchor={}:{}",
-      log_id_, nice_address_get_port(&it->bound), Ip(anchor_),
-      nice_address_get_port(&anchor_));
+      "ICE punch session={:016x} event=promoted local_port={} remote={}:{} "
+      "symmetric={}",
+      log_id_, nice_address_get_port(&it->bound), Ip(remote),
+      nice_address_get_port(&remote), symmetric_);
   return true;
 }
 void PunchRuntime::Control(const uint8_t* data, size_t size, int64_t now) {
@@ -497,7 +639,8 @@ void PunchRuntime::Direct(uint64_t epoch, uint64_t handle,
   if (it == endpoints_.end() ||
       !nice_address_equal(&it->bound, &packet->base_addr) ||
       Ip(packet->addr) != peer_ip_ ||
-      (pool_ && !nice_address_equal(&packet->addr, &anchor_)))
+      (pool_ && !symmetric_ &&
+       !nice_address_equal(&packet->addr, &anchor_)))
     return;
   auto p = Decode(bytes, size, offer_ ? keys_.answer_probe : keys_.offer_probe,
                   Domain::Probe, generation_);
@@ -514,11 +657,12 @@ void PunchRuntime::Direct(uint64_t epoch, uint64_t handle,
     auto found = outstanding_.find(Nonce(probe));
     if (found == outstanding_.end() || found->second.handle != handle ||
         probe.socket != handle ||
-        !nice_address_equal(&found->second.destination, &packet->addr))
+        (!symmetric_ &&
+         !nice_address_equal(&found->second.destination, &packet->addr)))
       return;
     outstanding_.erase(found);
     ++acks_matched_;
-    Promote(handle);
+    Promote(handle, &packet->addr);
   } else {
     if (++probes_rx_ == 1)
       LOG_INFO(
